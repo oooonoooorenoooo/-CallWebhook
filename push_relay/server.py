@@ -303,12 +303,26 @@ def main():
             logging.warning("APNs rejected a ComatAlarm alert: %s", result.status)
         return result.is_successful
 
+    async def send_live_activity(token, environment, delivery):
+        from .live_activities import notification
+        cache_key = 'comatalarm-live-' + environment
+        if cache_key not in clients:
+            clients[cache_key] = APNs(key=key, key_id=key_id, team_id=team_id,
+                topic=COMATALARM_BUNDLE_ID + '.push-type.liveactivity',
+                use_sandbox=environment == 'development', max_connections=2, max_connection_attempts=1)
+        result = await asyncio.wait_for(clients[cache_key].send_notification(notification(token, delivery)), timeout=4)
+        code = int(result.status)
+        invalid = code == 410 or result.description in ('BadDeviceToken', 'DeviceTokenNotForTopic', 'Unregistered')
+        return dict(accepted=result.is_successful, invalid_token=invalid,
+                    retryable=code in (429, 500, 503), permanent=400 <= code < 500 and code != 429)
+
     relay = Relay(os.environ.get("RELAY_DATABASE", "/data/relay.sqlite3"),
         os.environ.get("APP_ID_PREFIX", team_id) + "." + BUNDLE_ID,
         Path(__file__).with_name("apple-app-attest-root.pem").read_bytes(), send,
         allow_development=os.environ.get("ALLOW_DEVELOPMENT") == "1")
     relay.hatts_sender = send_hatts
     relay.comatalarm.sender = send_comatalarm
+    relay.comatalarm.live_activities.sender = send_live_activity
     web.run_app(application(relay), host="0.0.0.0", port=8080, access_log=None)
 
 

@@ -1,0 +1,637 @@
+{
+  "sessionID": "06A3B5E4-F670-4ED5-9996-440D1884DF44",
+  "cases": [
+    {
+      "name": "enroute",
+      "now": 1800000000.0,
+      "flights": [
+        {
+          "id": "A125F2F4-63ED-44D9-9D66-5B05F248F28C",
+          "number": "LH194",
+          "reference": 1800000000.0,
+          "origin": "FRA",
+          "destination": "BER",
+          "registration": "D-AIDA",
+          "fr24ID": "fixture-inbound",
+          "atd": 1799996400.0,
+          "_live": {
+            "timestamp": 1799999980.0
+          },
+          "_schedule": {
+            "sta": 1800000600.0,
+            "eta": 1800000600.0,
+            "eibt": 1800000900.0
+          },
+          "_schedule_observed_at": 1799999990.0
+        }
+      ],
+      "positions": [
+        {
+          "name": "B13",
+          "latitude": 52.36507,
+          "longitude": 13.5053
+        }
+      ],
+      "contentState": {
+        "schema": 1,
+        "flights": [
+          {
+            "id": "A125F2F4-63ED-44D9-9D66-5B05F248F28C",
+            "number": "LH194",
+            "registration": "D-AIDA",
+            "origin": "FRA",
+            "destination": "BER",
+            "phase": "enroute",
+            "stand": null,
+            "updatedAt": 1799999980.0,
+            "departure": false,
+            "std": null,
+            "etd": null,
+            "sta": 1800000600.0,
+            "eta": 1800000600.0,
+            "eibt": 1800000900.0,
+            "atd": 1799996400.0,
+            "ata": null,
+            "aibt": null
+          }
+        ],
+        "activeCount": 1,
+        "updatedAt": 1799999980.0,
+        "ended": false
+      }
+    },
+    {
+      "name": "approach",
+      "now": 1800000000.0,
+      "flights": [
+        {
+          "id": "A125F2F4-63ED-44D9-9D66-5B05F248F28C",
+          "number": "LH194",
+          "reference": 1800000000.0,
+          "origin": "FRA",
+          "destination": "BER",
+          "registration": "D-AIDA",
+          "fr24ID": "fixture-inbound",
+          "atd": 1799996400.0,
+          "_live": {
+            "timestamp": 1799999980.0
+          },
+          "_schedule": {
+            "sta": 1800000600.0,
+            "eta": 1800000600.0,
+            "eibt": 1800000900.0
+          },
+          "_schedule_observed_at": 1799999990.0,
+          "_prelanding": {
+            "observed_at": 1799999990.0
+          }
+        }
+      ],
+      "positions": [
+        {
+          "name": "B13",
+          "latitude": 52.36507,
+          "longitude": 13.5053
+        }
+      ],
+      "contentState": {
+        "schema": 1,
+        "flights": [
+          {
+            "id": "A125F2F4-63ED-44D9-9D66-5B05F248F28C",
+            "number": "LH194",
+            "registration": "D-AIDA",
+            "origin": "FRA",
+            "destination": "BER",
+            "phase": "approach",
+            "stand": null,
+            "updatedAt": 1799999980.0,
+            "departure": false,
+            "std": null,
+            "etd": null,
+            "sta": 1800000600.0,
+            "eta": 1800000600.0,
+            "eibt": 1800000900.0,
+            "atd": 1799996400.0,
+            "ata": null,
+            "aibt": null
+          }
+        ],
+        "activeCount": 1,
+        "updatedAt": 1799999980.0,
+        "ended": false
+      }
+    },
+    {
+      "name": "taxi",
+      "now": 1800000000.0,
+      "flights": [
+        {
+          "id": "A125F2F4-63ED-44D9-9D66-5B05F248F28C",
+          "number": "LH194",
+          "reference": 1800000000.0,
+          "origin": "FRA",
+          "destination": "BER",
+          "registration": "D-AIDA",
+          "fr24ID": "fixture-inbound",
+          "atd": 1799996400.0,
+          "_live": {
+            "timestamp": 1799999980.0
+          },
+          "_schedule": {
+            "sta": 1800000600.0,
+            "eta": 1800000600.0,
+            "eibt": 1800000900.0
+          },
+          "_schedule_observed_at": 1799999990.0,
+          "ata": 1799999880.0
+        }
+      ],
+      "positions": [
+        {
+          "name": "B13",
+          "latitude": 52.36507,
+          "longitude": 13.5053
+        }
+      ],
+      "contentState": {
+        "schema": 1,
+        "flights": [
+          {
+            "id": "A125F2F4-63ED-44D9-9D66-5B05F248F28C",
+            "number": "LH194",
+            "registration": "D-AIDA",
+            "origin": "FRA",
+            "destination": "BER",
+            "phase": "taxi",
+            "stand": null,
+            "updatedAt": 1799999980.0,
+            "departure": false,
+            "std": null,
+            "etd": null,
+            "sta": 1800000600.0,
+            "eta": 1800000600.0,
+            "eibt": 1800000900.0,
+            "atd": 1799996400.0,
+            "ata": 1799999880.0,
+            "aibt": null
+          }
+        ],
+        "activeCount": 1,
+        "updatedAt": 1799999980.0,
+        "ended": false
+      }
+    },
+    {
+      "name": "aibt_coordinate_pending",
+      "now": 1800000000.0,
+      "flights": [
+        {
+          "id": "A125F2F4-63ED-44D9-9D66-5B05F248F28C",
+          "number": "LH194",
+          "reference": 1800000000.0,
+          "origin": "FRA",
+          "destination": "BER",
+          "registration": "D-AIDA",
+          "fr24ID": "fixture-inbound",
+          "atd": 1799996400.0,
+          "_live": {
+            "timestamp": 1799999980.0
+          },
+          "_schedule": {
+            "sta": 1800000600.0,
+            "eta": 1800000600.0,
+            "eibt": 1800000900.0
+          },
+          "_schedule_observed_at": 1799999990.0,
+          "ata": 1799999820.0,
+          "aibt": 1799999990.0
+        }
+      ],
+      "positions": [
+        {
+          "name": "B13",
+          "latitude": 52.36507,
+          "longitude": 13.5053
+        }
+      ],
+      "contentState": {
+        "schema": 1,
+        "flights": [
+          {
+            "id": "A125F2F4-63ED-44D9-9D66-5B05F248F28C",
+            "number": "LH194",
+            "registration": "D-AIDA",
+            "origin": "FRA",
+            "destination": "BER",
+            "phase": "parked",
+            "stand": null,
+            "updatedAt": 1799999980.0,
+            "departure": false,
+            "std": null,
+            "etd": null,
+            "sta": 1800000600.0,
+            "eta": 1800000600.0,
+            "eibt": 1800000900.0,
+            "atd": 1799996400.0,
+            "ata": 1799999820.0,
+            "aibt": 1799999990.0
+          }
+        ],
+        "activeCount": 1,
+        "updatedAt": 1799999980.0,
+        "ended": false
+      }
+    },
+    {
+      "name": "final_stand",
+      "now": 1800000000.0,
+      "flights": [
+        {
+          "id": "A125F2F4-63ED-44D9-9D66-5B05F248F28C",
+          "number": "LH194",
+          "reference": 1800000000.0,
+          "origin": "FRA",
+          "destination": "BER",
+          "registration": "D-AIDA",
+          "fr24ID": "fixture-inbound",
+          "atd": 1799996400.0,
+          "_live": {
+            "timestamp": 1799999980.0
+          },
+          "_schedule": {
+            "sta": 1800000600.0,
+            "eta": 1800000600.0,
+            "eibt": 1800000900.0
+          },
+          "_schedule_observed_at": 1799999990.0,
+          "ata": 1799999820.0,
+          "aibt": 1799999990.0,
+          "aibt_position": {
+            "latitude": 52.36507,
+            "longitude": 13.5053,
+            "timestamp": 1799999990.0
+          }
+        }
+      ],
+      "positions": [
+        {
+          "name": "B13",
+          "latitude": 52.36507,
+          "longitude": 13.5053
+        }
+      ],
+      "contentState": {
+        "schema": 1,
+        "flights": [
+          {
+            "id": "A125F2F4-63ED-44D9-9D66-5B05F248F28C",
+            "number": "LH194",
+            "registration": "D-AIDA",
+            "origin": "FRA",
+            "destination": "BER",
+            "phase": "parked",
+            "stand": "B13",
+            "updatedAt": 1799999990.0,
+            "departure": false,
+            "std": null,
+            "etd": null,
+            "sta": 1800000600.0,
+            "eta": 1800000600.0,
+            "eibt": 1800000900.0,
+            "atd": 1799996400.0,
+            "ata": 1799999820.0,
+            "aibt": 1799999990.0
+          }
+        ],
+        "activeCount": 0,
+        "updatedAt": 1799999990.0,
+        "ended": true
+      }
+    },
+    {
+      "name": "departed",
+      "now": 1800000000.0,
+      "flights": [
+        {
+          "id": "A125F2F4-63ED-44D9-9D66-5B05F248F28C",
+          "number": "LH194",
+          "reference": 1800000000.0,
+          "origin": "BER",
+          "destination": "FRA",
+          "registration": "D-AIDA",
+          "fr24ID": "fixture-inbound",
+          "atd": 1799999990.0,
+          "_live": {
+            "timestamp": 1799999980.0
+          },
+          "_schedule": {
+            "sta": 1800000600.0,
+            "eta": 1800000600.0,
+            "eibt": 1800000900.0
+          },
+          "_schedule_observed_at": 1799999990.0
+        }
+      ],
+      "positions": [
+        {
+          "name": "B13",
+          "latitude": 52.36507,
+          "longitude": 13.5053
+        }
+      ],
+      "contentState": {
+        "schema": 1,
+        "flights": [
+          {
+            "id": "A125F2F4-63ED-44D9-9D66-5B05F248F28C",
+            "number": "LH194",
+            "registration": "D-AIDA",
+            "origin": "BER",
+            "destination": "FRA",
+            "phase": "departed",
+            "stand": null,
+            "updatedAt": 1799999980.0,
+            "departure": true,
+            "std": null,
+            "etd": null,
+            "sta": 1800000600.0,
+            "eta": 1800000600.0,
+            "eibt": 1800000900.0,
+            "atd": 1799999990.0,
+            "ata": null,
+            "aibt": null
+          }
+        ],
+        "activeCount": 0,
+        "updatedAt": 1799999980.0,
+        "ended": true
+      }
+    },
+    {
+      "name": "waiting",
+      "now": 1800000000.0,
+      "flights": [
+        {
+          "id": "A125F2F4-63ED-44D9-9D66-5B05F248F28C",
+          "number": "LH194",
+          "reference": 1800000000.0,
+          "origin": "FRA",
+          "destination": "BER",
+          "registration": "D-AIDA",
+          "fr24ID": "fixture-inbound",
+          "_schedule": {
+            "std": 1800003600.0,
+            "sta": 1800007200.0
+          },
+          "_schedule_observed_at": 1799999990.0
+        }
+      ],
+      "positions": [
+        {
+          "name": "B13",
+          "latitude": 52.36507,
+          "longitude": 13.5053
+        }
+      ],
+      "contentState": {
+        "schema": 1,
+        "flights": [
+          {
+            "id": "A125F2F4-63ED-44D9-9D66-5B05F248F28C",
+            "number": "LH194",
+            "registration": "D-AIDA",
+            "origin": "FRA",
+            "destination": "BER",
+            "phase": "waiting",
+            "stand": null,
+            "updatedAt": 1799999990.0,
+            "departure": false,
+            "std": 1800003600.0,
+            "etd": null,
+            "sta": 1800007200.0,
+            "eta": null,
+            "eibt": null,
+            "atd": null,
+            "ata": null,
+            "aibt": null
+          }
+        ],
+        "activeCount": 1,
+        "updatedAt": 1799999990.0,
+        "ended": false
+      }
+    },
+    {
+      "name": "empty",
+      "now": 1800000000.0,
+      "flights": [],
+      "positions": [
+        {
+          "name": "B13",
+          "latitude": 52.36507,
+          "longitude": 13.5053
+        }
+      ],
+      "contentState": {
+        "schema": 1,
+        "flights": [],
+        "activeCount": 0,
+        "updatedAt": 0,
+        "ended": true
+      }
+    },
+    {
+      "name": "six_active",
+      "now": 1800000000.0,
+      "flights": [
+        {
+          "id": "F77427D1-9764-402F-98C8-1BF8546E70B0",
+          "number": "LH194",
+          "reference": 1800000000.0,
+          "origin": "FRA",
+          "destination": "BER",
+          "registration": "D-AIDA",
+          "fr24ID": "fixture-leg-0",
+          "atd": 1799996400.0,
+          "_live": {
+            "timestamp": 1799999980.0
+          },
+          "_schedule": {
+            "sta": 1800000600.0,
+            "eta": 1800000600.0,
+            "eibt": 1800000900.0
+          },
+          "_schedule_observed_at": 1799999990.0
+        },
+        {
+          "id": "F77427D1-9764-402F-98C8-1BF8546E70B1",
+          "number": "LH195",
+          "reference": 1800000000.0,
+          "origin": "FRA",
+          "destination": "BER",
+          "registration": "D-AIDA",
+          "fr24ID": "fixture-leg-1",
+          "atd": 1799996400.0,
+          "_live": {
+            "timestamp": 1799999980.0
+          },
+          "_schedule": {
+            "sta": 1800000600.0,
+            "eta": 1800000600.0,
+            "eibt": 1800000900.0
+          },
+          "_schedule_observed_at": 1799999990.0
+        },
+        {
+          "id": "F77427D1-9764-402F-98C8-1BF8546E70B2",
+          "number": "LH196",
+          "reference": 1800000000.0,
+          "origin": "FRA",
+          "destination": "BER",
+          "registration": "D-AIDA",
+          "fr24ID": "fixture-leg-2",
+          "atd": 1799996400.0,
+          "_live": {
+            "timestamp": 1799999980.0
+          },
+          "_schedule": {
+            "sta": 1800000600.0,
+            "eta": 1800000600.0,
+            "eibt": 1800000900.0
+          },
+          "_schedule_observed_at": 1799999990.0
+        },
+        {
+          "id": "F77427D1-9764-402F-98C8-1BF8546E70B3",
+          "number": "LH197",
+          "reference": 1800000000.0,
+          "origin": "FRA",
+          "destination": "BER",
+          "registration": "D-AIDA",
+          "fr24ID": "fixture-leg-3",
+          "atd": 1799996400.0,
+          "_live": {
+            "timestamp": 1799999980.0
+          },
+          "_schedule": {
+            "sta": 1800000600.0,
+            "eta": 1800000600.0,
+            "eibt": 1800000900.0
+          },
+          "_schedule_observed_at": 1799999990.0
+        },
+        {
+          "id": "F77427D1-9764-402F-98C8-1BF8546E70B4",
+          "number": "LH198",
+          "reference": 1800000000.0,
+          "origin": "FRA",
+          "destination": "BER",
+          "registration": "D-AIDA",
+          "fr24ID": "fixture-leg-4",
+          "atd": 1799996400.0,
+          "_live": {
+            "timestamp": 1799999980.0
+          },
+          "_schedule": {
+            "sta": 1800000600.0,
+            "eta": 1800000600.0,
+            "eibt": 1800000900.0
+          },
+          "_schedule_observed_at": 1799999990.0
+        },
+        {
+          "id": "F77427D1-9764-402F-98C8-1BF8546E70B5",
+          "number": "LH199",
+          "reference": 1800000000.0,
+          "origin": "FRA",
+          "destination": "BER",
+          "registration": "D-AIDA",
+          "fr24ID": "fixture-leg-5",
+          "atd": 1799996400.0,
+          "_live": {
+            "timestamp": 1799999980.0
+          },
+          "_schedule": {
+            "sta": 1800000600.0,
+            "eta": 1800000600.0,
+            "eibt": 1800000900.0
+          },
+          "_schedule_observed_at": 1799999990.0
+        }
+      ],
+      "positions": [
+        {
+          "name": "B13",
+          "latitude": 52.36507,
+          "longitude": 13.5053
+        }
+      ],
+      "contentState": {
+        "schema": 1,
+        "flights": [
+          {
+            "id": "F77427D1-9764-402F-98C8-1BF8546E70B0",
+            "number": "LH194",
+            "registration": "D-AIDA",
+            "origin": "FRA",
+            "destination": "BER",
+            "phase": "enroute",
+            "stand": null,
+            "updatedAt": 1799999980.0,
+            "departure": false,
+            "std": null,
+            "etd": null,
+            "sta": 1800000600.0,
+            "eta": 1800000600.0,
+            "eibt": 1800000900.0,
+            "atd": 1799996400.0,
+            "ata": null,
+            "aibt": null
+          },
+          {
+            "id": "F77427D1-9764-402F-98C8-1BF8546E70B1",
+            "number": "LH195",
+            "registration": "D-AIDA",
+            "origin": "FRA",
+            "destination": "BER",
+            "phase": "enroute",
+            "stand": null,
+            "updatedAt": 1799999980.0,
+            "departure": false,
+            "std": null,
+            "etd": null,
+            "sta": 1800000600.0,
+            "eta": 1800000600.0,
+            "eibt": 1800000900.0,
+            "atd": 1799996400.0,
+            "ata": null,
+            "aibt": null
+          },
+          {
+            "id": "F77427D1-9764-402F-98C8-1BF8546E70B2",
+            "number": "LH196",
+            "registration": "D-AIDA",
+            "origin": "FRA",
+            "destination": "BER",
+            "phase": "enroute",
+            "stand": null,
+            "updatedAt": 1799999980.0,
+            "departure": false,
+            "std": null,
+            "etd": null,
+            "sta": 1800000600.0,
+            "eta": 1800000600.0,
+            "eibt": 1800000900.0,
+            "atd": 1799996400.0,
+            "ata": null,
+            "aibt": null
+          }
+        ],
+        "activeCount": 6,
+        "updatedAt": 1799999980.0,
+        "ended": false
+      }
+    }
+  ]
+}

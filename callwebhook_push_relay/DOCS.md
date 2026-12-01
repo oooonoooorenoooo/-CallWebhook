@@ -1,5 +1,32 @@
 # Einmalige Einrichtung auf dem HA-Pi des App-Betreibers
 
+## ComatAlarm: Live Activities (ab 1.2.39)
+
+**CallWebhook Push-Dienst auf 1.2.39 aktualisieren**, die passende neue
+ComatAlarm-App installieren und einmal öffnen. Live Activities müssen in den
+iOS-Einstellungen für ComatAlarm erlaubt sein. Die App zeigt den Status der
+Live-Anzeige und der Registrierung beim Pi an.
+
+Eine gemeinsame Live Activity zeigt auf Sperrbildschirm und Dynamic Island
+bis zu drei laufende oder zeitnah beginnende Flüge sowie die Anzahl weiterer
+Überwachungen. Der Pi kann die Anzeige für geeignete neue Flüge auch bei
+geschlossener App über ActivityKit starten. Aktualisierungen und Abschluss
+verwenden den separaten ActivityKit-Token; die Gerätefreigabe bleibt erforderlich.
+Die bestehenden Push-Alarme und der Drei-Minuten-Voralarm haben einen
+unabhängigen Versandweg.
+
+Die Anzeige übernimmt vorhandene Flugzustände und den aus Koordinaten lokal
+ermittelten BER-Stand. Dafür werden keine zusätzlichen Anbieterabfragen
+ausgelöst. Die ursprüngliche Datenfrische bleibt erhalten; bei ausbleibenden
+Aktualisierungen wird der Inhalt als veraltet erkennbar. Apple steuert die
+tatsächliche Hintergrundzustellung.
+
+Nach bestätigter AIBT mit ermitteltem Stand bleibt der Abschluss bis zu
+15 Minuten sichtbar. Bei AIBT ohne Standnachweis bleibt die Live Activity bis
+zu 15 Minuten für dessen Übernahme offen. Löschen, Deaktivieren oder der
+Entzug der Gerätefreigabe beendet die Anzeige; manuelles Schließen verhindert
+einen erneuten automatischen Start während derselben Überwachungsphase.
+
 ## ComatAlarm: AIBT und Koordinaten aus weiteren Quellen (ab 1.2.36)
 
 Für eine Ankunft werden die tatsächliche AIBT und eine zu dieser Zeit gehörende

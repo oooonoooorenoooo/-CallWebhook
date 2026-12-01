@@ -1,3 +1,10 @@
+## 1.2.39
+
+- Unterstützt ComatAlarm Live Activities auf Sperrbildschirm und Dynamic Island: eine gemeinsame Anzeige pro Gerät mit bis zu drei Flügen und der Anzahl weiterer laufender Überwachungen. Dafür sind die neue ComatAlarm-App und dieses Add-on-Update erforderlich; die App nach der Installation einmal öffnen.
+- Startet geeignete Überwachungen auch bei geschlossener App über ActivityKit. Aktualisierungen und Abschluss verwenden einen eigenen ActivityKit-Token und einen unabhängigen Versandweg; bestehende Push-Alarme und der Drei-Minuten-Voralarm arbeiten weiter unabhängig davon.
+- Verwendet ausschließlich bereits vorhandene Flugdaten und den lokalen BER-Standplatzabgleich. Live Activities lösen keine zusätzlichen Anbieterabfragen aus. Die Anzeige erhält die tatsächliche Datenfrische; wiederverwendete Antworten werden nicht durch ihren späteren Empfang als frisch ausgegeben.
+- Berücksichtigt Gerätefreigabe, Tokenwechsel, Löschungen und das Schließen der Live Activity. Bestätigte Ankünfte bleiben nach Abschluss bis zu 15 Minuten sichtbar; fehlt noch der Standnachweis, kann die Anzeige diesen innerhalb von 15 Minuten übernehmen.
+
 ## 1.2.38
 
 - Startet die Beobachtung der vorhandenen Bodenpositionsquellen unabhängig von langsamen FlightAware-/FlightStats-Zeitabfragen. Bereits empfangene Bodenpunkte bleiben auch bei einer Zeitüberschreitung erhalten; eine langsame erste Positionsquelle darf die zweite nicht aus dem gemeinsamen Durchlauf verdrängen.

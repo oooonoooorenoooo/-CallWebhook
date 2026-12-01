@@ -124,7 +124,7 @@ class SharedMonitoring:
                         if flight.get(key) and not prior.get(key):
                             prior[key] = flight[key]
                     if flight.get('_checked_at', 0) > prior.get('_checked_at', 0):
-                        for key in ('_live', '_schedule', '_checked_at', 'gate', 'gate_source',
+                        for key in ('_live', '_schedule', '_schedule_observed_at', '_checked_at', 'gate', 'gate_source',
                                     '_landing_alert', '_stand_prediction'):
                             if key in flight:
                                 prior[key] = flight[key]

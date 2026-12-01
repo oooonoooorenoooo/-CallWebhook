@@ -53,7 +53,7 @@ class ScheduleCache:
         # A result belonging to another route cannot supplement this occurrence.
         if any(flight.get(k) and result.get(k) and flight[k] != result[k] for k in ('origin', 'destination')):
             result = {}
-        allowed = ('_schedule', 'gate', 'gate_source', 'atd', 'ata', 'aibt', 'aibt_source',
+        allowed = ('_schedule', '_schedule_observed_at', 'gate', 'gate_source', 'atd', 'ata', 'aibt', 'aibt_source',
                    'aibt_position', 'flightawareID', 'flightstatsID', 'icao24', 'origin',
                    'destination', 'registration', 'cancelled', 'diverted')
         self.results[key] = (now, {k: result[k] for k in allowed if k in result})

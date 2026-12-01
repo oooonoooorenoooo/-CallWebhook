@@ -103,10 +103,29 @@ class ScheduleIsolationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(saved['gate'], 'A21')
         self.assertEqual(saved['_schedule']['sta'], self.now+600)
         self.assertEqual(saved['_schedule_checked_at'], self.now)
+        self.assertEqual(saved['_schedule_observed_at'], self.now)
         self.assertNotIn('aibt', saved)
         self.assertEqual(len(self.http.calls), count)
         self.assertEqual(self.comat.sender.await_count, 1)
         self.assertEqual(self.comat.sender.call_args.args[2]['flag'], 'alarmGate')
+
+    async def test_reusing_old_aware_schedule_preserves_the_original_observation_time(self):
+        f = dict(batch_fixtures.flights(1, self.now)[0], _central=True, _schedule_only=True)
+        self.configure([f])
+        self.aware.return_value = {'std': self.now - 100, 'eta': self.now + 600}
+        first = await self.provider.lookup(f, 'test-token', self.now)
+        self.assertEqual(first['_schedule_observed_at'], self.now)
+        again = await self.provider.lookup(f, 'test-token', self.now + 61)
+        self.assertEqual(again['_schedule']['eta'], self.now + 600)
+        self.assertEqual(again['_schedule_observed_at'], self.now)
+        self.assertEqual(self.aware.await_count, 1)
+        self.assertEqual(self.schedule.await_count, 2)
+
+    async def test_empty_new_schedule_reply_cannot_claim_a_fresh_source_observation(self):
+        f = dict(batch_fixtures.flights(1, self.now)[0], _central=True, _schedule_only=True)
+        self.configure([f])
+        result = await self.provider.lookup(f, 'test-token', self.now)
+        self.assertNotIn('_schedule_observed_at', result)
 
     async def test_two_job_limit_has_no_queue_and_oldest_unstarted_flights_get_next_slots(self):
         tracked = batch_fixtures.flights(4, self.now)

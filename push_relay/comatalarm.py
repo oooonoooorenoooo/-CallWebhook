@@ -725,6 +725,8 @@ class FlightProvider:
                             if flight.get("_central"):
                                 from .flight_schedule import ber_schedule
                                 result["_schedule"] = ber_schedule(row, flight.get("origin") == "BER")
+                                if result["_schedule"]:
+                                    result['_schedule_observed_at'] = now
                             result.update(passenger_gate(row.get("gate"), "BER"))
                             status = str(row.get("status", row.get("status_text", ""))).lower()
                             if any(x in status for x in ("cancel", "annull", "gestrichen")):
@@ -735,8 +737,11 @@ class FlightProvider:
             if flight.get("_central"):
                 from .flight_schedule import schedule_lookup, aware_lookup
                 schedule = {}
+                schedule_observed = stamp(result.get('_schedule_observed_at')) or 0
                 try:
                     schedule = await schedule_lookup(session, flight, credentials, self.cooldown, now)
+                    if schedule:
+                        schedule_observed = max(schedule_observed, now)
                 except (RuntimeError, ValueError, TypeError, AttributeError, ClientError, OSError, asyncio.TimeoutError):
                     pass
                 # Preserve the existing low-frequency FlightAware fallback/status check.
@@ -751,6 +756,8 @@ class FlightProvider:
                         pass
                 self.aware_cache = {k:v for k,v in self.aware_cache.items() if now-v[0] < 86400}
                 if aware:
+                    if aware[1]:
+                        schedule_observed = max(schedule_observed, aware[0])
                     fallback = dict(aware[1]); fallback.update(schedule)
                     if aware[1].get('aibt'):
                         fallback.update(aibt=aware[1]['aibt'], aibt_source=aware[1].get('aibt_source', 'FlightAware'))
@@ -761,6 +768,8 @@ class FlightProvider:
                 # Reuse the existing responses: no additional gate API requests.
                 schedule.update(result.get("_schedule", {}))
                 result["_schedule"] = schedule
+                if schedule_observed:
+                    result['_schedule_observed_at'] = schedule_observed
                 if not result.get("gate") and schedule.get("gate"):
                     result.update(gate=schedule["gate"], gate_source=schedule["gate_source"])
                 for key in ("atd", "ata", "cancelled", "diverted"):
@@ -988,6 +997,8 @@ class ComatAlarm:
         self.shared_monitoring = SharedMonitoring(self)
         from .history_sync import HistorySync
         self.history_sync = HistorySync(self)
+        from .live_activities import LiveActivities
+        self.live_activities = LiveActivities(self)
 
     async def refresh_shared_subscriptions(self, now):
         """Authorization, renewal and group subscriptions run without any app."""
@@ -1197,10 +1208,15 @@ class ComatAlarm:
             raise ValueError("Invalid watch")
         arrival_sync = body.get('arrivals_sync') is True
         history_sync = body.get('history_sync') is True
+        live_activity_sync = body.get('live_activity_sync') is True
+        if 'live_activity_sync' in body and not isinstance(body['live_activity_sync'], bool):
+            raise ValueError('Invalid live activity synchronization')
+        if live_activity_sync and (arrival_sync or history_sync or body.get('stand_sync') is True):
+            raise ValueError('Conflicting synchronization channels')
         # Flight changes and the resumable stand-model upload share this route.
         # Coalesced handoffs must fit beside uploads without delaying a new watch;
         # paid provider polling remains separately bounded by the worker budget.
-        self.relay.limit(('comat-history:' if history_sync else 'comat-arrivals:' if arrival_sync else 'comat-watch:') + device['id'], 60 if history_sync else 30 if arrival_sync else 24, 60)
+        self.relay.limit(('comat-live:' if live_activity_sync else 'comat-history:' if history_sync else 'comat-arrivals:' if arrival_sync else 'comat-watch:') + device['id'], 60 if history_sync else 30 if arrival_sync else 24, 60)
         access = await self.bind_stand_access(device, body)
         # Authorization may await Firebase while the worker stores a newer
         # milestone. Re-authenticate and merge from the current snapshot, never
@@ -1208,6 +1224,9 @@ class ComatAlarm:
         device = self.device(request)
         if access and device['firebase_uid'] != access['uid']:
             raise web.HTTPForbidden(text='Firebase device identity changed during handoff')
+        if live_activity_sync:
+            return web.json_response(self.live_activities.synchronize(device, body, access, time.time()),
+                                     headers={'Cache-Control': 'no-store'})
         if history_sync:
             if not access:
                 raise web.HTTPForbidden(text='Firebase device approval required for history')
@@ -1303,7 +1322,7 @@ class ComatAlarm:
                 old = {}
             if old and self.shared_monitoring.removed(old):
                 old = {}
-            for key in ("atd", "ata", "aibt", "fr24ID", "origin", "destination", "registration", "stand", "aibt_position", "cancelled", "diverted", "_live", "_schedule", "_checked_at", "_schedule_checked_at", "_live_checked_at", "_live_lookup_status", "_repair_attempted_at", "_repair_attempts", "_aibt_recovery_at", "_aibt_recovery_attempts", "_aibt_recovery_retry_at", "_aibt_evidence_revision", "_arrival_event_checked_at", "_arrival_event_received_at", "_arrival_event_status", "_arrival_event_logged_at", "_parking_lookup_status", "_parking_recovery", "_outbound", "_shared_subscription", "_landing_alert", "_prelanding", "_prelanding_report"):
+            for key in ("atd", "ata", "aibt", "fr24ID", "origin", "destination", "registration", "stand", "aibt_position", "cancelled", "diverted", "_live", "_schedule", "_checked_at", "_schedule_checked_at", "_schedule_observed_at", "_live_checked_at", "_live_lookup_status", "_repair_attempted_at", "_repair_attempts", "_aibt_recovery_at", "_aibt_recovery_attempts", "_aibt_recovery_retry_at", "_aibt_evidence_revision", "_arrival_event_checked_at", "_arrival_event_received_at", "_arrival_event_status", "_arrival_event_logged_at", "_parking_lookup_status", "_parking_recovery", "_outbound", "_shared_subscription", "_landing_alert", "_prelanding", "_prelanding_report"):
                 if old.get(key):
                     row[key] = old[key]
             for key in ARRIVAL_FIELDS:
@@ -1444,7 +1463,7 @@ class ComatAlarm:
         current = self.device(request)
         if current['firebase_uid'] != device['firebase_uid'] or (access and current['firebase_uid'] != access['uid']):
             raise web.HTTPForbidden(text='Firebase device identity changed during handoff')
-        return web.json_response(dict(self.stand_metadata(access), shared_watch_supported=True, token_refresh_supported=True,
+        return web.json_response(dict(self.stand_metadata(access), shared_watch_supported=True, token_refresh_supported=True, live_activity_supported=True,
                                      arrival_recovery_supported=bool(access),
                                      history_sync_supported=bool(access), history=self.history_sync.metadata(now) if access else None,
                                      token_refreshed=refresh_push, api_status=self.api_status.snapshot(), watching=len(clean),
@@ -1467,7 +1486,7 @@ class ComatAlarm:
             self.history_sync.backfill(now)
         with self.db:
             self.db.execute("INSERT OR REPLACE INTO comat_monitor_reads VALUES(?,?)",(row["id"],now))
-        return web.json_response({**self.stand_metadata(access), "shared_watch_supported": True, "token_refresh_supported": True,
+        return web.json_response({**self.stand_metadata(access), "shared_watch_supported": True, "token_refresh_supported": True, "live_activity_supported": True,
             "arrival_recovery_supported": bool(access),
             "history_sync_supported": bool(access), "history": self.history_sync.metadata(now) if access else None,
             "arrivals": self.monitor.operator.arrival_sync.metadata(), "server_polling_supported": True, "api_status_supported": True, "api_status": self.api_status.snapshot(), "relay_alerts_supported": True, "flights": self.central_predictions(json.loads(row["watch"]), access, now), "last_poll": row["last_poll"], "error": row["error"], "background_ready": bool(row["api_token"] or (self.shared_tokens.get(row['id']) if access else '')), "expires": row["expires"]}, headers={'Cache-Control': 'no-store'})
@@ -2019,6 +2038,7 @@ class ComatAlarm:
         return pending
 
     async def deliver(self, device_id, now):
+        self.live_activities.wakeup.set()
         async with self.delivery_lock:
             for item in self.db.execute("SELECT * FROM comat_outbox WHERE device=? AND sent=0 AND created>?",(device_id,now-900)).fetchall():
                 current = self.db.execute("SELECT * FROM comat_devices WHERE id=?", (device_id,)).fetchone()
@@ -2174,7 +2194,7 @@ class ComatAlarm:
             logging.getLogger().addHandler(self.monitor.handler)
             self.monitor.record("service", "Push-Dienst gestartet")
             tasks = [asyncio.create_task(worker()), asyncio.create_task(tester_worker()), asyncio.create_task(self.ber_importer.run()),
-                     asyncio.create_task(self.monitor.operator.arrival_sync.run())]
+                     asyncio.create_task(self.monitor.operator.arrival_sync.run()), asyncio.create_task(self.live_activities.run())]
             yield
             if self.monitor.operator.task is not None:
                 tasks.append(self.monitor.operator.task)

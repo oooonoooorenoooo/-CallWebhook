@@ -1,7 +1,7 @@
 name: Check Festnetz mailbox transcription
 on:
   push:
-    branches: [codex/festnetz-mailbox-transcription]
+    branches: [codex/festnetz-mailbox-transcription, codex/video-autoconnect]
   workflow_dispatch:
 permissions:
   contents: read
@@ -21,6 +21,10 @@ jobs:
           "$RUNNER_TEMP/mailbox-connection-tests"
           swiftc CallWebhook/MailboxTranscription.swift CallWebhook/MailboxModel.swift tests/MailboxTranscriptionTests.swift -o "$RUNNER_TEMP/mailbox-transcription-tests"
           "$RUNNER_TEMP/mailbox-transcription-tests"
+      - name: Test trusted video URLs and media permissions
+        run: |
+          swiftc CallWebhook/VideoURLPolicy.swift tests/VideoURLPolicyTests.swift -o "$RUNNER_TEMP/video-url-policy-tests"
+          "$RUNNER_TEMP/video-url-policy-tests"
       - name: Generate iPhone project
         run: |
           brew install xcodegen

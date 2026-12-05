@@ -86,12 +86,16 @@ struct ContentView: View {
     @AppStorage("sipLine3Enabled") private var sipLine3Enabled = false
     @EnvironmentObject var monitor: CallMonitor
     @StateObject private var dialer = DialerModel()
+    @StateObject private var videoService = VideoService()
+    @ObservedObject private var externalDialer = ExternalCallCoordinator.shared.dialer
     @ObservedObject private var callSIP = SIPService.shared
     @ObservedObject private var callHistory = CallHistoryModel.shared
     @Environment(\.scenePhase) private var scenePhase
     @State private var selectedTab = 0
     @AppStorage("phoneDefaultsReviewed") private var phoneDefaultsReviewed = false
     @State private var showNetworkCode = false
+    @State private var showVideo = false
+    @State private var pendingNetworkCode = false
     @State private var revisitingSetup = false
 
     var body: some View {
@@ -128,6 +132,15 @@ struct ContentView: View {
                 .toolbar { Button("Zurück") { showNetworkCode = false } }
             }
         }
+        .fullScreenCover(isPresented: $showVideo, onDismiss: {
+            if pendingNetworkCode {
+                pendingNetworkCode = false
+                showNetworkCode = true
+            }
+        }) {
+            VideoView(service: videoService,
+                      phoneCallInProgress: phoneCallInProgress)
+        }
         .onOpenURL { url in
             guard url.scheme?.lowercased() == "tel" else { return }
             let raw = String(url.absoluteString.dropFirst(4))
@@ -145,8 +158,23 @@ struct ContentView: View {
         let number = CellularRouting.cellularOnlyNumber(value) ?? value.filter { "+*#0123456789,;".contains($0) }
         guard !number.isEmpty else { return }
         dialer.number = number
-        if CellularRouting.cellularOnlyNumber(number) != nil || MobileForwarding.isNetworkCode(number) { showNetworkCode = true }
+        let needsNetworkCode = CellularRouting.cellularOnlyNumber(number) != nil || MobileForwarding.isNetworkCode(number)
+        if showVideo {
+            pendingNetworkCode = needsNetworkCode
+            showVideo = false
+        } else if needsNetworkCode {
+            showNetworkCode = true
+        }
         selectedTab = 3
+    }
+
+    private var phoneCallInProgress: Bool {
+        monitor.callInProgress || callSIP.active || callSIP.incoming || dialer.isDialing || externalDialer.isDialing
+    }
+
+    private func openVideo() {
+        guard !phoneCallInProgress else { return }
+        showVideo = true
     }
 
     private var mainTabs: some View {
@@ -164,12 +192,19 @@ struct ContentView: View {
                 .tabItem { Label("Mailbox", systemImage: "recordingtape") }
                 .tag(2)
 
-            DialPadView(dialer: dialer, primaryPhoneNumber: primaryPhoneNumber, secondaryPhoneNumber: secondaryPhoneNumber, sipLine2Enabled: sipLine2Enabled, sipLine3Enabled: sipLine3Enabled)
+            DialPadView(dialer: dialer,
+                        onOpenVideo: openVideo,
+                        primaryPhoneNumber: primaryPhoneNumber,
+                        secondaryPhoneNumber: secondaryPhoneNumber,
+                        sipLine2Enabled: sipLine2Enabled,
+                        sipLine3Enabled: sipLine3Enabled)
                 .environmentObject(monitor)
                 .tabItem { Label("Zifferblatt", systemImage: "circle.grid.3x3.fill") }
                 .tag(3)
 
-            ExtrasView(onRestartSetup: { revisitingSetup = true })
+            ExtrasView(onRestartSetup: { revisitingSetup = true },
+                       onOpenVideo: openVideo,
+                       phoneCallInProgress: phoneCallInProgress)
                 .tabItem { Label("Extras", systemImage: "ellipsis.circle.fill") }
                 .tag(4)
         }
@@ -187,10 +222,22 @@ struct ContentView: View {
             }
         }
         .onChange(of: dialer.isDialing) { _, dialing in
-            if dialing { selectedTab = 3 }
+            if dialing {
+                showVideo = false
+                selectedTab = 3
+            }
+        }
+        .onChange(of: externalDialer.isDialing) { _, dialing in
+            if dialing {
+                showVideo = false
+                selectedTab = 3
+            }
         }
         .onChange(of: callSIP.incoming) { _, incoming in
-            if incoming { selectedTab = 3 }
+            if incoming {
+                showVideo = false
+                selectedTab = 3
+            }
         }
     }
 
@@ -3815,6 +3862,7 @@ private struct VoicemailPlayerView: View {
 private struct DialPadView: View {
     @EnvironmentObject var monitor: CallMonitor
     @ObservedObject var dialer: DialerModel
+    let onOpenVideo: () -> Void
     @ObservedObject private var sip = SIPService.shared
     @ObservedObject private var audioRoute = CallAudioRouteController.shared
     @State private var callStatus = "Bereit"
@@ -3831,9 +3879,19 @@ private struct DialPadView: View {
             ScrollView {
                 VStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("Zifferblatt")
-                            .font(.largeTitle.bold())
-                            .accessibilityAddTraits(.isHeader)
+                        HStack(alignment: .firstTextBaseline) {
+                            Text("Zifferblatt")
+                                .font(.largeTitle.bold())
+                                .accessibilityAddTraits(.isHeader)
+                            Spacer(minLength: 12)
+                            Button(action: onOpenVideo) {
+                                Label("Video", systemImage: "video.fill")
+                                    .font(.subheadline.weight(.semibold))
+                            }
+                            .buttonStyle(.bordered)
+                            .disabled(monitor.callInProgress || sip.active || sip.incoming || dialer.isDialing)
+                            .accessibilityLabel("Videoanrufe öffnen")
+                        }
                         ownNumbers
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -4070,6 +4128,8 @@ private struct DialPadView: View {
 
 private struct ExtrasView: View {
     let onRestartSetup: () -> Void
+    let onOpenVideo: () -> Void
+    let phoneCallInProgress: Bool
     @EnvironmentObject var monitor: CallMonitor
     private var appVersion: String { appInfoValue("CFBundleShortVersionString") }
     private var appBuild: String { appInfoValue("CFBundleVersion") }
@@ -4130,6 +4190,17 @@ private struct ExtrasView: View {
                     } label: {
                         Label("Versionsangaben kopieren", systemImage: "doc.on.doc")
                     }
+                }
+
+                Section("Videoanrufe") {
+                    Button(action: onOpenVideo) {
+                        Label("Video öffnen", systemImage: "video.fill")
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    }
+                    .disabled(phoneCallInProgress)
+                    Text("Videoanrufe über deinen vorhandenen CallWebhook-Videodienst.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
 
                 Section {

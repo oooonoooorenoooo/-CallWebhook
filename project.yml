@@ -58,8 +58,8 @@ targets:
         INFOPLIST_KEY_NSAppTransportSecurity_NSAllowsLocalNetworking: YES
         INFOPLIST_KEY_CFBundleDisplayName: CallWebhook
         INFOPLIST_KEY_NSContactsUsageDescription: CallWebhook benötigt Zugriff auf deine Kontakte, um Namen und Kontaktbilder im Telefonbuch anzuzeigen.
-        INFOPLIST_KEY_NSCameraUsageDescription: CallWebhook enthält eine VoIP-Bibliothek, die auf Kamera-APIs zugreifen kann. Kamerazugriff wird nur für zukünftige Kommunikationsfunktionen verwendet.
-        INFOPLIST_KEY_NSMicrophoneUsageDescription: CallWebhook benötigt Zugriff auf das Mikrofon, damit du VoIP-Telefonate über Asterisk führen kannst.
+        INFOPLIST_KEY_NSCameraUsageDescription: CallWebhook verwendet die Kamera für deine Videoanrufe.
+        INFOPLIST_KEY_NSMicrophoneUsageDescription: CallWebhook verwendet das Mikrofon für deine Telefon- und Videoanrufe.
         TARGETED_DEVICE_FAMILY: 1
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         INFOPLIST_KEY_CFBundleIconName: AppIcon

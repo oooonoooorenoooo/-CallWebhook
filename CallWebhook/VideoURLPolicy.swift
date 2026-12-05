@@ -113,6 +113,28 @@ enum VideoAppActivity {
     case active, inactive, background
 }
 
+/// The real video client reports these fields only after a successful login.
+/// Session tokens and optional device/push metadata are deliberately excluded.
+struct VideoSavedLogin: Codable, Equatable {
+    let name: String
+    let code: String
+
+    init?(name: String, code: String) {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let code = code.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, !code.isEmpty, name.utf16.count <= 40, code.utf16.count <= 64,
+              name.rangeOfCharacter(from: .controlCharacters) == nil,
+              code.rangeOfCharacter(from: .controlCharacters) == nil else { return nil }
+        self.name = name
+        self.code = code
+    }
+
+    init?(message: [String: Any]) {
+        guard let name = message["name"] as? String, let code = message["code"] as? String else { return nil }
+        self.init(name: name, code: code)
+    }
+}
+
 /// Permission dialogs make the scene inactive. Only a genuine background
 /// transition, leaving the video screen, or a telephone call pauses its media.
 struct VideoLifecycle: Equatable {

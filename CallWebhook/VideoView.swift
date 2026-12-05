@@ -51,6 +51,13 @@ struct VideoView: View {
                 }
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
+                if let notice = service.credentialNotice {
+                    Text(notice)
+                        .font(.footnote)
+                        .padding()
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(.regularMaterial)
+                }
                 if service.permissionDenied && !phoneCallInProgress {
                     HStack(spacing: 12) {
                         Image(systemName: "camera.fill")
@@ -176,7 +183,10 @@ private struct VideoSettingsView: View {
 
                 Section("Anmeldung") {
                     Text("Melde dich in der Videooberfläche mit deinem Video-Zugang an. Dieser Zugang ist von deiner Home-Assistant-Anmeldung getrennt.")
-                    Text("Die Videoansicht bleibt beim Schließen erhalten. Der Videodienst verwaltet deine Anmeldung.")
+                    if service.hasSavedVideoLogin {
+                        Label("Video-Zugang im iPhone-Schlüsselbund gespeichert", systemImage: "key.fill")
+                    }
+                    Text("Nach erfolgreicher Anmeldung merkt sich CallWebhook Gerätename und Einladungscode sicher für diesen Videodienst und verbindet dich beim Wiederöffnen automatisch. Mit „Abmelden“ in der Videooberfläche wird dieser gespeicherte Zugang gelöscht.")
                         .foregroundStyle(.secondary)
                 }
 

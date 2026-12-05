@@ -3,6 +3,7 @@ import Combine
 import AVFoundation
 import UIKit
 import WebKit
+import CryptoKit
 
 enum VideoLoadState: Equatable {
     case idle, resolving, loading, ready
@@ -18,12 +19,17 @@ final class VideoService: NSObject, ObservableObject {
     @Published private(set) var endpoint: VideoEndpoint?
     @Published private(set) var addressSource = ""
     @Published private(set) var permissionDenied = false
+    @Published private(set) var hasIncomingCall = false
+    @Published private(set) var incomingCaller = ""
+    @Published private(set) var hasSavedVideoLogin = false
+    @Published private(set) var credentialNotice: String?
 
     private let defaults: UserDefaults
     private let addressKey = "videoHTTPSAddress"
     private let discoveredAddressKey = "videoDiscoveredHTTPSAddress"
     private let discoveredHAKey = "videoDiscoveredHAInstance"
     private let dataStoreKey = "videoWebsiteDataStoreIdentifier"
+    private let autoConnectKey = "videoAutoConnectEnabled"
     private var lifecycle = VideoLifecycle()
     private var configuration: Configuration?
     private var resolutionTask: Task<Void, Never>?
@@ -37,6 +43,10 @@ final class VideoService: NSObject, ObservableObject {
     private var pageNeedsReload = false
     private var documentAllowsMedia = false
     private var activeNavigation: WKNavigation?
+    private var videoCallID = ""
+    private var explicitlyLoggedOut = false
+    private var restoringLogin = false
+    private var restoreRevision = 0
 
     private struct Configuration: Equatable {
         let address: String
@@ -50,20 +60,37 @@ final class VideoService: NSObject, ObservableObject {
 
     var savedAddress: String { defaults.string(forKey: addressKey) ?? "" }
 
+    /// Re-establish video presence while the app is in the foreground, including
+    /// after an app relaunch. A hidden page never receives capture permission.
+    func startIfConfigured() {
+        guard defaults.bool(forKey: autoConnectKey), !lifecycle.isInBackground else { return }
+        prepareIfNeeded()
+        restoreVideoLogin()
+    }
+
     func setVisible(_ visible: Bool) {
+        if lifecycle.isVisible && !visible { endVideoCall() }
         lifecycle.setVisible(visible)
         applyMediaPolicy()
-        if visible { prepareIfNeeded() }
+        if visible {
+            prepareIfNeeded()
+            restoreVideoLogin()
+        }
     }
 
     func setActivity(_ activity: VideoAppActivity) {
         lifecycle.setActivity(activity)
         applyMediaPolicy()
         refreshPermissions()
-        if case .active = activity, lifecycle.isVisible { prepareIfNeeded() }
+        if case .active = activity {
+            if lifecycle.isVisible { prepareIfNeeded() }
+            else { startIfConfigured() }
+            restoreVideoLogin()
+        }
     }
 
     func setPhoneCallInProgress(_ inProgress: Bool) {
+        if inProgress && !lifecycle.phoneCallInProgress { endVideoCall() }
         lifecycle.setPhoneCallInProgress(inProgress)
         applyMediaPolicy()
     }
@@ -102,6 +129,8 @@ final class VideoService: NSObject, ObservableObject {
         let revision = resolutionRevision
         activeNavigation = nil
         documentAllowsMedia = false
+        restoreRevision += 1
+        restoringLogin = false
         webView?.stopLoading()
         state = .resolving
         applyMediaPolicy()
@@ -179,6 +208,9 @@ final class VideoService: NSObject, ObservableObject {
             config.allowsInlineMediaPlayback = true
             config.mediaTypesRequiringUserActionForPlayback = []
             config.preferences.javaScriptCanOpenWindowsAutomatically = false
+            let messages = VideoScriptMessages(service: self)
+            config.userContentController.add(messages, name: "callwebhookCredentials")
+            config.userContentController.add(messages, name: "callwebhookVideo")
             let view = WKWebView(frame: .zero, configuration: config)
             view.navigationDelegate = self
             view.uiDelegate = self
@@ -211,6 +243,12 @@ final class VideoService: NSObject, ObservableObject {
         documentAllowsMedia = false
         mediaRevision += 1
         mediaTask = nil
+        restoreRevision += 1
+        restoringLogin = false
+        explicitlyLoggedOut = false
+        hasSavedVideoLogin = false
+        credentialNotice = nil
+        clearVideoCall()
         cameraObservation = nil
         microphoneObservation = nil
         if let view = webView {
@@ -220,6 +258,8 @@ final class VideoService: NSObject, ObservableObject {
             view.stopLoading()
             view.navigationDelegate = nil
             view.uiDelegate = nil
+            view.configuration.userContentController.removeScriptMessageHandler(forName: "callwebhookCredentials")
+            view.configuration.userContentController.removeScriptMessageHandler(forName: "callwebhookVideo")
         }
         resumeCamera = false
         resumeMicrophone = false
@@ -283,6 +323,152 @@ final class VideoService: NSObject, ObservableObject {
     private func isCurrentNavigation(_ navigation: WKNavigation?) -> Bool {
         guard let navigation, let activeNavigation else { return false }
         return navigation === activeNavigation
+    }
+
+    private func credentialAccount(for endpoint: VideoEndpoint) -> String {
+        let digest = SHA256.hash(data: Data(endpoint.origin.absoluteString.utf8))
+        return "video-login-" + digest.map { String(format: "%02x", $0) }.joined()
+    }
+
+    private func trustedPage(_ view: WKWebView) -> VideoEndpoint? {
+        guard view === webView, documentAllowsMedia, let endpoint, let url = view.url,
+              endpoint.trustsNavigation(url, isMainFrame: true) else { return nil }
+        return endpoint
+    }
+
+    fileprivate func receiveVideoMessage(_ message: WKScriptMessage) {
+        guard let view = message.webView, let endpoint = trustedPage(view),
+              let frameURL = message.frameInfo.request.url,
+              endpoint.trustsNavigation(frameURL, isMainFrame: message.frameInfo.isMainFrame),
+              endpoint.trustsMediaOrigin(scheme: message.frameInfo.securityOrigin.protocol,
+                  host: message.frameInfo.securityOrigin.host, port: message.frameInfo.securityOrigin.port,
+                  isMainFrame: message.frameInfo.isMainFrame),
+              let body = message.body as? [String: Any] else { return }
+
+        if message.name == "callwebhookCredentials" {
+            guard let login = VideoSavedLogin(message: body) else { return }
+            do {
+                let data = try JSONEncoder().encode(login)
+                try SetupKeychain.set(String(decoding: data, as: UTF8.self), account: credentialAccount(for: endpoint))
+                explicitlyLoggedOut = false
+                defaults.set(true, forKey: autoConnectKey)
+                hasSavedVideoLogin = true
+                credentialNotice = nil
+            } catch {
+                credentialNotice = "Der Video-Zugang konnte nicht im Schlüsselbund gespeichert werden. Bitte bei Bedarf erneut in der Videooberfläche anmelden."
+            }
+            return
+        }
+        guard message.name == "callwebhookVideo", let type = body["type"] as? String else { return }
+        switch type {
+        case "restore":
+            restoreVideoLogin()
+        case "logout":
+            explicitlyLoggedOut = true
+            defaults.set(false, forKey: autoConnectKey)
+            restoreRevision += 1
+            restoringLogin = false
+            SetupKeychain.delete(account: credentialAccount(for: endpoint))
+            hasSavedVideoLogin = false
+            credentialNotice = nil
+            clearVideoCall()
+        case "incoming":
+            guard let call = videoCallIdentifier(body["call"]) else { return }
+            videoCallID = call
+            if lifecycle.phoneCallInProgress {
+                endVideoCall()
+                return
+            }
+            incomingCaller = String((body["name"] as? String ?? "Videoanruf").prefix(80))
+            hasIncomingCall = true
+        case "ended":
+            if videoCallID.isEmpty || videoCallIdentifier(body["call"]) == videoCallID { clearVideoCall() }
+        case "connected", "answer":
+            if let call = videoCallIdentifier(body["call"]), videoCallID.isEmpty || call == videoCallID {
+                videoCallID = call
+                hasIncomingCall = false
+            }
+        default:
+            break
+        }
+    }
+
+    private func videoCallIdentifier(_ value: Any?) -> String? {
+        guard let value = value as? String, !value.isEmpty, value.utf16.count <= 256,
+              value.rangeOfCharacter(from: .controlCharacters) == nil else { return nil }
+        return value
+    }
+
+    private func clearVideoCall() {
+        videoCallID = ""
+        hasIncomingCall = false
+        incomingCaller = ""
+    }
+
+    private func restoreVideoLogin() {
+        guard !explicitlyLoggedOut, !restoringLogin, !lifecycle.isInBackground,
+              let view = webView, let endpoint = trustedPage(view),
+              let saved = SetupKeychain.get(account: credentialAccount(for: endpoint)),
+              let decoded = try? JSONDecoder().decode(VideoSavedLogin.self, from: Data(saved.utf8)),
+              let login = VideoSavedLogin(name: decoded.name, code: decoded.code) else { return }
+        hasSavedVideoLogin = true
+        restoringLogin = true
+        let revision = restoreRevision
+        // Named arguments keep invitation codes out of JavaScript source strings.
+        // The fallback uses the actual original client form, only while that
+        // form is shown and idle, even if the native presentation is closed.
+        let script = """
+        if (location.origin !== expectedOrigin || location.pathname !== expectedPath) return false;
+        if (typeof window.cwConnectVideo === 'function') {
+            return await window.cwConnectVideo({name, code});
+        }
+        const form = document.getElementById('login');
+        const nameField = document.getElementById('name');
+        const codeField = document.getElementById('code');
+        const button = form?.querySelector('button[type="submit"]');
+        if (!(form instanceof HTMLFormElement) || form.hidden ||
+            !(nameField instanceof HTMLInputElement) || !(codeField instanceof HTMLInputElement) ||
+            !button || button.disabled) return false;
+        nameField.value = name;
+        codeField.value = code;
+        form.requestSubmit();
+        return true;
+        """
+        view.callAsyncJavaScript(script, arguments: ["name": login.name, "code": login.code,
+            "expectedOrigin": endpoint.origin.absoluteString, "expectedPath": VideoEndpoint.pagePath],
+            in: nil, in: .page) { [weak self] _ in
+                guard let self, revision == self.restoreRevision else { return }
+                self.restoringLogin = false
+            }
+    }
+
+    private func endVideoCall() {
+        clearVideoCall()
+        guard let view = webView, let endpoint = trustedPage(view) else { return }
+        // End the call and pending capture without logging the video device out.
+        // Native capture controls still run even if WebKit cannot execute JS.
+        let script = """
+        if (location.origin !== expectedOrigin || location.pathname !== expectedPath) return false;
+        if (typeof window.cwEndVideo === 'function') { await window.cwEndVideo(); return true; }
+        if (typeof window.end === 'function') { await window.end(); return true; }
+        return false;
+        """
+        view.callAsyncJavaScript(script, arguments: ["expectedOrigin": endpoint.origin.absoluteString,
+            "expectedPath": VideoEndpoint.pagePath], in: nil, in: .page) { _ in }
+    }
+}
+
+/// WKUserContentController retains its handlers; this proxy must not retain the
+/// service that owns the web view.
+@MainActor
+private final class VideoScriptMessages: NSObject, WKScriptMessageHandler {
+    weak var service: VideoService?
+    init(service: VideoService) {
+        self.service = service
+        super.init()
+    }
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        service?.receiveVideoMessage(message)
     }
 }
 
@@ -353,6 +539,7 @@ extension VideoService: WKNavigationDelegate, WKUIDelegate {
         state = .ready
         refreshPermissions()
         applyMediaPolicy()
+        restoreVideoLogin()
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {

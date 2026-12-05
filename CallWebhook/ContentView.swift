@@ -152,6 +152,21 @@ struct ContentView: View {
         .onContinueUserActivity("INStartAudioCallIntent") { activity in
             if ExternalCallCoordinator.shared.continueCall(activity) { selectedTab = 3 }
         }
+        .task {
+            videoService.setPhoneCallInProgress(phoneCallInProgress)
+            updateVideoActivity(scenePhase)
+            if setupCompleted { videoService.startIfConfigured() }
+        }
+        .onChange(of: phoneCallInProgress) { _, inProgress in
+            videoService.setPhoneCallInProgress(inProgress)
+        }
+        .onChange(of: scenePhase) { _, phase in
+            updateVideoActivity(phase)
+            showPendingVideoCall()
+        }
+        .onChange(of: videoService.hasIncomingCall) { _, incoming in
+            if incoming { showPendingVideoCall() }
+        }
     }
 
     private func showIncomingNumber(_ value: String) {
@@ -175,6 +190,21 @@ struct ContentView: View {
     private func openVideo() {
         guard !phoneCallInProgress else { return }
         showVideo = true
+    }
+
+    private func showPendingVideoCall() {
+        guard scenePhase == .active, setupCompleted, !revisitingSetup,
+              !showNetworkCode, videoService.hasIncomingCall else { return }
+        openVideo()
+    }
+
+    private func updateVideoActivity(_ phase: ScenePhase) {
+        switch phase {
+        case .active: videoService.setActivity(.active)
+        case .inactive: videoService.setActivity(.inactive)
+        case .background: videoService.setActivity(.background)
+        @unknown default: break
+        }
     }
 
     private var mainTabs: some View {

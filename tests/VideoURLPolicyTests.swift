@@ -16,7 +16,9 @@ struct VideoURLPolicyTests {
         permissionDialogKeepsTheForegroundSessionEligible()
         backgroundNeedsAnActualForegroundTransition()
         closingTheViewAndTelephoneCallsKeepMediaSuspended()
-        print("Video URL, media-origin and lifecycle policy tests passed")
+        try successfulLoginStoresOnlyTheActualCredentialFields()
+        invalidLoginMessagesCannotEnterTheKeychain()
+        print("Video URL, media-origin, lifecycle and credential policy tests passed")
     }
 
     static func url(_ value: String) -> URL {
@@ -197,5 +199,40 @@ struct VideoURLPolicyTests {
         precondition(!state.permitsMedia)
         state.setVisible(true)
         precondition(state.permitsMedia, "Reopening an eligible foreground session may resume its media")
+    }
+
+    static func successfulLoginStoresOnlyTheActualCredentialFields() throws {
+        let message: [String: Any] = ["name": "  Mein iPhone  ", "code": "  synthetic-invitation  ",
+            "token": "must-not-be-persisted", "device_token": "also-not-persisted", "platform": "ios"]
+        guard let login = VideoSavedLogin(message: message) else {
+            preconditionFailure("The successful client's name/code fields must be accepted")
+        }
+        precondition(login.name == "Mein iPhone" && login.code == "synthetic-invitation")
+        let encoded = try JSONEncoder().encode(login)
+        let object = try JSONSerialization.jsonObject(with: encoded) as! [String: Any]
+        precondition(Set(object.keys) == ["name", "code"], "Never persist session or native-push metadata")
+        let decoded = try JSONDecoder().decode(VideoSavedLogin.self, from: encoded)
+        precondition(decoded == login)
+
+        precondition(VideoSavedLogin(name: String(repeating: "n", count: 40),
+                                     code: String(repeating: "c", count: 64)) != nil)
+        precondition(VideoSavedLogin(name: String(repeating: "📱", count: 20), code: "synthetic") != nil)
+        precondition(VideoSavedLogin(name: String(repeating: "📱", count: 21), code: "synthetic") == nil,
+                     "The actual HTML maxlength is measured in UTF-16 code units")
+        precondition(VideoSavedLogin(name: "iPhone", code: String(repeating: "📱", count: 32)) != nil)
+        precondition(VideoSavedLogin(name: "iPhone", code: String(repeating: "📱", count: 33)) == nil)
+    }
+
+    static func invalidLoginMessagesCannotEnterTheKeychain() {
+        let invalid: [[String: Any]] = [[:], ["name": "iPhone"], ["code": "synthetic"],
+            ["name": 42, "code": "synthetic"], ["name": "iPhone", "code": true],
+            ["name": "", "code": "synthetic"], ["name": "iPhone", "code": "  "],
+            ["name": "Bad\nName", "code": "synthetic"], ["name": "iPhone", "code": "bad\u{0000}code"],
+            ["name": String(repeating: "n", count: 41), "code": "synthetic"],
+            ["name": "iPhone", "code": String(repeating: "c", count: 65)]]
+        for message in invalid {
+            precondition(VideoSavedLogin(message: message) == nil,
+                         "Malformed or oversized bridge credentials must not be persisted")
+        }
     }
 }

@@ -7,6 +7,7 @@ import hashlib
 import json
 import math
 from .flight_schedule import merge_directional_gates
+from .squawk import merge_flight as merge_squawk
 
 
 class SharedMonitoring:
@@ -116,7 +117,7 @@ class SharedMonitoring:
                     continue
                 prior = next((f for f in union if same_occurrence(f, flight)), None)
                 if prior is None:
-                    union.append(dict(flight))
+                    union.append(merge_squawk(dict(flight), now=now))
                 else:
                     merge_directional_gates(prior, flight,
                         overwrite=flight.get('_checked_at', 0) > prior.get('_checked_at', 0))
@@ -126,6 +127,7 @@ class SharedMonitoring:
                                 'registration', 'stand', 'aibt_position', '_prelanding') + ARRIVAL_FIELDS:
                         if flight.get(key) and not prior.get(key):
                             prior[key] = flight[key]
+                    merge_squawk(prior, prior, flight, now=now)
                     if flight.get('_checked_at', 0) > prior.get('_checked_at', 0):
                         for key in ('_live', '_schedule', '_schedule_observed_at', '_checked_at', 'gate', 'gate_source',
                                     '_landing_alert', '_stand_prediction'):
@@ -138,6 +140,7 @@ class SharedMonitoring:
                     existing = next((old for old in clean if same_occurrence(flight, old)), None)
                     if existing is not None:
                         merge_directional_gates(existing, flight, overwrite=False)
+                        merge_squawk(existing, existing, flight, now=now)
                         # Share the provider decision without copying a new
                         # milestone over the recipient's notification baseline.
                         marker = flight.get('fr24_arrival_exhausted')
@@ -150,7 +153,12 @@ class SharedMonitoring:
                         shared['id'] = 'SHARED_' + hashlib.sha256(identity.encode()).hexdigest()[:32]
                     clean.append(shared)
                 if clean != watch:
-                    self.db.execute('UPDATE comat_devices SET watch=?,last_poll=0 WHERE id=? AND watch=?',
-                                    (json.dumps(clean), device['id'], device['watch']))
-                    self.comat.monitor.record('subscription', 'Gemeinsame Flugüberwachungen auf dem Pi aktualisiert',
-                                              device=device['id'], now=now)
+                    # Code metadata is shared without scheduling another provider
+                    # pass. Subscription/gate changes keep their existing behavior.
+                    without_codes = lambda rows: [{k: v for k, v in f.items() if k != 'squawk_state'} for f in rows]
+                    reset_poll = without_codes(clean) != without_codes(watch)
+                    self.db.execute('UPDATE comat_devices SET watch=?,last_poll=CASE WHEN ? THEN 0 ELSE last_poll END WHERE id=? AND watch=?',
+                                    (json.dumps(clean), reset_poll, device['id'], device['watch']))
+                    if reset_poll:
+                        self.comat.monitor.record('subscription', 'Gemeinsame Flugüberwachungen auf dem Pi aktualisiert',
+                                                  device=device['id'], now=now)

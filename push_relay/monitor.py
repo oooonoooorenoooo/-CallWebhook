@@ -10,9 +10,10 @@ from datetime import datetime, timedelta, date
 from zoneinfo import ZoneInfo
 from aiohttp import web
 from .flight_schedule import DIRECTIONAL_GATE_FIELDS
+from .squawk import merge_flight as merge_squawk
 
 FLIGHT_KEYS = ('number','reference','fr24ID','origin','destination','registration','atd','ata','aibt','aibt_source','gate','gate_source','stand','cancelled','diverted','packets') + DIRECTIONAL_GATE_FIELDS
-LIVE_KEYS = ('lat','lon','alt','gspeed','track','vspeed','on_ground','timestamp','type','hex','reg','eta','sta')
+LIVE_KEYS = ('lat','lon','alt','gspeed','track','vspeed','on_ground','timestamp','type','hex','reg','eta','sta','squawk','source')
 SCHEDULE_KEYS = ('std','etd','atd','sta','eta','ata','aibt','aibt_source','eibt','gate','gate_source','registration','aircraftType','cancelled','diverted') + DIRECTIONAL_GATE_FIELDS
 
 
@@ -95,6 +96,9 @@ class Monitor:
                     for field in ('position_age','position_stale','distance_km','subscribers','checked_at'):
                         f.pop(field,None)
                     if f.get('category')=='completed': f.pop('live',None)
+                    previous = self.db.execute('SELECT payload FROM comat_monitor_history WHERE identity=?', (identity,)).fetchone()
+                    if previous:
+                        merge_squawk(f, json.loads(previous['payload']), f, now=now)
                     payload = json.dumps(f, ensure_ascii=False)
                     self.db.execute('''INSERT INTO comat_monitor_history VALUES(?,?,?,?)
                         ON CONFLICT(identity) DO UPDATE SET saved_at=excluded.saved_at,payload=excluded.payload
@@ -131,9 +135,11 @@ class Monitor:
                 score = (row['expires']>now, f.get('_checked_at',0) or row['last_poll'])
                 existing = groups.get(key)
                 if existing and existing['_score'] > score:
+                    merge_squawk(existing, existing, f, now=now)
                     existing['subscribers'].append(reader)
                     continue
                 result = select(f, FLIGHT_KEYS)
+                merge_squawk(result, existing or {}, f, now=now)
                 result.update(aibt_position=select(f.get('aibt_position'),
                     ('latitude', 'longitude', 'timestamp', 'source', 'on_ground', 'ground_speed')),
                     fr24_arrival_exhausted=select(f.get('fr24_arrival_exhausted'),

@@ -12,6 +12,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 from aiohttp import web
 from .flight_schedule import DIRECTIONAL_GATE_FIELDS, directional_gates, merge_directional_gates
+from .squawk import merge_flight as merge_squawk
 
 BERLIN = ZoneInfo('Europe/Berlin')
 PREFIX = 'PI_HISTORY_'
@@ -90,6 +91,7 @@ class HistorySync:
                 or not math.isfinite(reference) or reference <= 1_000_000_000):
             raise ValueError('Invalid history occurrence')
         result = scalar_fields(flight, SCALARS)
+        merge_squawk(result, flight, now=now)
         for field in DIRECTIONAL_GATE_FIELDS:
             result.pop(field, None)
         result.update(directional_gates(flight))
@@ -178,7 +180,7 @@ class HistorySync:
         merge_directional_gates(result, incoming)
         changed_inbound = False
         for key, value in incoming.items():
-            if key in ('entry_aliases', 'created_at', '_created_at_proven', 'number', 'reference') + DIRECTIONAL_GATE_FIELDS:
+            if key in ('entry_aliases', 'created_at', '_created_at_proven', 'number', 'reference', 'squawk_state') + DIRECTIONAL_GATE_FIELDS:
                 continue
             if key == '_schedule':
                 result[key] = dict(old.get(key) or {}, **value)
@@ -224,6 +226,7 @@ class HistorySync:
         from .aibt_recovery import valid_exhaustion
         if result.get('fr24_arrival_exhausted') and not valid_exhaustion(result):
             result.pop('fr24_arrival_exhausted', None)
+        merge_squawk(result, old, incoming)
         return result
 
     def capture(self, flights, now=None, created_known=None, baseline=False, observed_at=None):
@@ -279,6 +282,7 @@ class HistorySync:
         """Translate only a proven Pi source; never expose the admin projection."""
         from .monitor_actions import key_of
         record = {k: archived[k] for k in SCALARS if k in archived}
+        merge_squawk(record, source, archived, now=captured_at)
         record.update(id=source.get('id') or 'PI_' + key_of(archived)[:32])
         record['created_at'] = source.get('created_at', min(archived['reference'], captured_at))
         record['_schedule'] = archived.get('schedule', source.get('_schedule', {}))

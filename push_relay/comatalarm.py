@@ -10,6 +10,8 @@ from .apple_access import AppleAccess, AccessDenied
 from .stand_model import StandModel
 from .ber_package import BERPackageImporter
 from .live_identity import select_live_position
+from .squawk import (observe as observe_squawk, merge_flight as merge_squawk,
+                     sanitize as sanitize_squawk, identifier as squawk_identifier)
 from .flight_schedule import (GATE_NAMES, DIRECTIONAL_GATE_NAMES, DIRECTIONAL_GATE_FIELDS,
                               directional_gates, merge_directional_gates, passenger_gates)
 import hashlib
@@ -29,7 +31,7 @@ from aiohttp import ClientSession, ClientTimeout, ClientError, web
 
 BUNDLE_ID = "de.comatalarm.app.ios.U98PKCA4W7"
 FLAGS = ("alarmTakeoff", "alarmPrelanding", "alarmLanded", "alarmGate", "alarmParking", "alarmCancelled", "alarmDiverted")
-FIELDS = ("id", "number", "reference", "created_at", "fr24ID", "origin", "destination", "atd", "ata", "aibt", "gate", "registration", "cancelled", "diverted", "packets", "stand", "repair_arrival", "track_outbound", "outbound_number", "aibt_source", "aibt_position", "fr24_arrival_exhausted", "icao24", "callsign")
+FIELDS = ("id", "number", "reference", "created_at", "fr24ID", "origin", "destination", "atd", "ata", "aibt", "gate", "registration", "cancelled", "diverted", "packets", "stand", "repair_arrival", "track_outbound", "outbound_number", "aibt_source", "aibt_position", "fr24_arrival_exhausted", "icao24", "callsign", "squawk_state")
 ARRIVAL_FIELDS = ('aibt_source', 'aibt_position', 'fr24_arrival_exhausted',
                   '_arrival_sources_checked_at', '_arrival_sources_status', '_arrival_position_samples',
                   'flightawareID', 'flightstatsID', 'icao24', 'callsign')
@@ -669,8 +671,11 @@ class FlightProvider:
                             # Carry the actual provider ID into the watched occurrence,
                             # including a unique live leg not yet returned by Summary.
                             result["fr24ID"] = live["fr24_id"]
-                            # Only retain fields consumed by FR24Client.sample; no credentials.
-                            result["_live"] = {k:v for k,v in live.items() if k in ("fr24_id","hex","lat","lon","alt","gspeed","track","vspeed","on_ground","timestamp","eta","sta","reg","orig_iata","dest_iata","type","source")}
+                            # Retain the bounded live projection, including its code/source.
+                            result["_live"] = {k:v for k,v in live.items() if k in ("fr24_id","hex","lat","lon","alt","gspeed","track","vspeed","on_ground","timestamp","eta","sta","reg","orig_iata","dest_iata","type","source","squawk")}
+                            squawk = observe_squawk(dict(flight, **result), live, now)
+                            if squawk is not None:
+                                result['squawk_state'] = squawk
                             for key, field in (("origin","orig_iata"),("destination","dest_iata"),("registration","reg")):
                                 if live.get(field): result[key] = live[field]
             except (RuntimeError, ValueError, TypeError, ClientError, OSError, asyncio.TimeoutError) as exception:
@@ -1342,6 +1347,7 @@ class ComatAlarm:
             for key in ARRIVAL_FIELDS:
                 if old.get(key):
                     row[key] = old[key]
+            merge_squawk(row, old, f, now=now)
             if old.get('_arrival_recovery_only'):
                 row['_arrival_recovery_only'] = True
             if row.get('fr24_arrival_exhausted') and not valid_exhaustion(row):
@@ -1559,7 +1565,12 @@ class ComatAlarm:
         for peer in ([] if central else self.db.execute("SELECT watch FROM comat_devices WHERE expires>? AND api_foreground_until>?", (now, now)).fetchall()):
             for snapshot in json.loads(peer["watch"]):
                 if same_occurrence(flight, snapshot):
-                    return {k: snapshot[k] for k in ("atd", "ata", "aibt", "fr24ID", "registration", "gate", "gate_source", "cancelled", "diverted") + ARRIVAL_FIELDS + DIRECTIONAL_GATE_FIELDS if snapshot.get(k)}
+                    result = {k: snapshot[k] for k in ("atd", "ata", "aibt", "fr24ID", "registration", "gate", "gate_source", "cancelled", "diverted") + ARRIVAL_FIELDS + DIRECTIONAL_GATE_FIELDS if snapshot.get(k)}
+                    expected = squawk_identifier(flight.get('fr24ID')) or result.get('fr24ID')
+                    state = merge_squawk(dict(flight, fr24ID=expected), flight, snapshot, now=now).get('squawk_state')
+                    if state:
+                        result['squawk_state'] = state
+                    return result
         identity = hashlib.sha256(token.encode()).hexdigest()
         configured = getattr(self.provider, 'credentials', {})
         version = hashlib.sha256(json.dumps(configured if isinstance(configured, dict) else {},
@@ -1574,7 +1585,14 @@ class ComatAlarm:
                     and all(bool(snapshot.get(k)) == bool(flight.get(k)) for k in
                         ('_skip_parking_recovery', '_refresh_aibt_coordinate', '_parking_only', '_arrival_fast', '_live_only'))
                     and same_occurrence(snapshot, flight) and registration_key(snapshot.get("registration")) == registration_key(flight.get("registration"))):
-                return dict(result)
+                cached = dict(result)
+                expected = squawk_identifier(flight.get('fr24ID')) or cached.get('fr24ID')
+                state = sanitize_squawk(cached.get('squawk_state'), expected, now)
+                if state:
+                    cached['squawk_state'] = state
+                else:
+                    cached.pop('squawk_state', None)
+                return cached
         try:
             query = dict(flight, _central=True) if central else flight
             result = dict(await self.provider.lookup(query, token, now))
@@ -1655,6 +1673,7 @@ class ComatAlarm:
             if not changes:
                 continue
             updated = dict(flight, **changes)
+            merge_squawk(updated, flight, changes, now=now)
             if updated.get('aibt_position') and not aibt_recovery.position(updated):
                 updated.update(aibt_position=None, stand=None)
             if not departure_from_ber(updated) and (updated.get('ata') or updated.get('aibt')):
@@ -1891,6 +1910,7 @@ class ComatAlarm:
                         changes['_stand_prediction'] = self.stand_model.apply(updated, now, match_stand)
                         updated.update(changes)
                     updated.update(changes)
+                    merge_squawk(updated, flight, changes, now=now)
                     message = aibt_recovery.receipt(updated, flight, now)
                     if message:
                         updated['_arrival_event_logged_at'] = now
@@ -2014,6 +2034,7 @@ class ComatAlarm:
             if not completed_job:
                 changes.update(aibt_recovery.attempt_update(flight, now, lookup_error, retry_at))
             updated = dict(flight, **changes)
+            merge_squawk(updated, flight, changes, now=now)
             if updated.get('aibt_position') and not aibt_recovery.position(updated):
                 updated.pop('aibt_position', None)
                 updated.pop('stand', None)

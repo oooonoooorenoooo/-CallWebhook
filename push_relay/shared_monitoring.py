@@ -6,6 +6,7 @@ participate, and provider credentials are not copied between device records.
 import hashlib
 import json
 import math
+from .flight_schedule import merge_directional_gates
 
 
 class SharedMonitoring:
@@ -117,6 +118,8 @@ class SharedMonitoring:
                 if prior is None:
                     union.append(dict(flight))
                 else:
+                    merge_directional_gates(prior, flight,
+                        overwrite=flight.get('_checked_at', 0) > prior.get('_checked_at', 0))
                     # Milestones discovered by any current server subscriber are
                     # baseline evidence for a newly joining device, not old alerts.
                     for key in ('atd', 'ata', 'aibt', 'fr24ID', 'origin', 'destination',
@@ -134,6 +137,7 @@ class SharedMonitoring:
                 for flight in union:
                     existing = next((old for old in clean if same_occurrence(flight, old)), None)
                     if existing is not None:
+                        merge_directional_gates(existing, flight, overwrite=False)
                         # Share the provider decision without copying a new
                         # milestone over the recipient's notification baseline.
                         marker = flight.get('fr24_arrival_exhausted')

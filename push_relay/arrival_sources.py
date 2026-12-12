@@ -2,8 +2,8 @@
 
 An actual provider in-block time and an independently observed aircraft
 position remain separate facts. Only a stationary ground sample within sixty
-seconds of that actual time becomes aibt_position. The BER stand index is the
-only authority for a stand; this module neither reads nor assigns gate codes.
+seconds of that actual time becomes aibt_position. Passenger gates from the
+same replies may fill display gaps; only the BER stand index assigns a stand.
 """
 import asyncio
 from collections import deque
@@ -587,6 +587,12 @@ class ArrivalSources:
         for field in ('flightawareID', 'flightstatsID', 'icao24', 'registration', 'origin', 'destination'):
             if supplemental.get(field) and not (result.get(field) or flight.get(field)):
                 result[field] = supplemental[field]
+        gates = flight_schedule.directional_gates(supplemental)
+        for field in flight_schedule.DIRECTIONAL_GATE_NAMES:
+            if gates.get(field) and not (result.get(field) or flight.get(field)):
+                result[field] = gates[field]
+                if gates.get(field+'_source'):
+                    result[field+'_source'] = gates[field+'_source']
         aibt = _stamp(supplemental.get('aibt'))
         if (not result.get('aibt') and aibt and supplemental.get('aibt_source') in ('FlightAware', 'FlightStats')
                 and flight['reference']-86400 <= aibt <= now+60

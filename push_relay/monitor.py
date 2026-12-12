@@ -9,10 +9,11 @@ import time
 from datetime import datetime, timedelta, date
 from zoneinfo import ZoneInfo
 from aiohttp import web
+from .flight_schedule import DIRECTIONAL_GATE_FIELDS
 
-FLIGHT_KEYS = ('number','reference','fr24ID','origin','destination','registration','atd','ata','aibt','aibt_source','gate','gate_source','stand','cancelled','diverted','packets')
+FLIGHT_KEYS = ('number','reference','fr24ID','origin','destination','registration','atd','ata','aibt','aibt_source','gate','gate_source','stand','cancelled','diverted','packets') + DIRECTIONAL_GATE_FIELDS
 LIVE_KEYS = ('lat','lon','alt','gspeed','track','vspeed','on_ground','timestamp','type','hex','reg','eta','sta')
-SCHEDULE_KEYS = ('std','etd','atd','sta','eta','ata','aibt','aibt_source','eibt','gate','gate_source','registration','aircraftType','cancelled','diverted')
+SCHEDULE_KEYS = ('std','etd','atd','sta','eta','ata','aibt','aibt_source','eibt','gate','gate_source','registration','aircraftType','cancelled','diverted') + DIRECTIONAL_GATE_FIELDS
 
 
 def select(data, keys):

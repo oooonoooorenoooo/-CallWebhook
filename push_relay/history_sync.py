@@ -11,6 +11,7 @@ import time
 from datetime import datetime
 from zoneinfo import ZoneInfo
 from aiohttp import web
+from .flight_schedule import DIRECTIONAL_GATE_FIELDS, directional_gates, merge_directional_gates
 
 BERLIN = ZoneInfo('Europe/Berlin')
 PREFIX = 'PI_HISTORY_'
@@ -21,10 +22,10 @@ SCALARS = ('number', 'reference', 'created_at', 'fr24ID', 'origin', 'destination
            '_aibt_recovery_attempts', '_aibt_recovery_at', '_aibt_recovery_retry_at',
            '_aibt_evidence_revision', '_arrival_event_checked_at', '_arrival_event_received_at',
            '_arrival_event_status', '_arrival_event_logged_at', '_parking_lookup_status',
-           '_arrival_sources_checked_at', '_arrival_sources_status')
+           '_arrival_sources_checked_at', '_arrival_sources_status') + DIRECTIONAL_GATE_FIELDS
 SCHEDULE = ('std', 'etd', 'atd', 'sta', 'eta', 'ata', 'aibt', 'eibt', 'gate',
             'gate_source', 'aibt_source', 'registration', 'aircraftType', 'origin', 'destination',
-            'cancelled', 'diverted')
+            'cancelled', 'diverted') + DIRECTIONAL_GATE_FIELDS
 LEG = ('id', 'number', 'registration', 'origin', 'destination', 'atd', 'ata', 'aibt', 'aibt_source',
        'event_checked_at', 'recovery_attempts', 'reference')
 
@@ -89,6 +90,9 @@ class HistorySync:
                 or not math.isfinite(reference) or reference <= 1_000_000_000):
             raise ValueError('Invalid history occurrence')
         result = scalar_fields(flight, SCALARS)
+        for field in DIRECTIONAL_GATE_FIELDS:
+            result.pop(field, None)
+        result.update(directional_gates(flight))
         for key in ('atd', 'ata', 'aibt'):
             value = stamp(flight.get(key))
             if value is not None and value <= now+60:
@@ -109,6 +113,9 @@ class HistorySync:
         identifiers = list(aliases) + [flight.get('id')]
         result['entry_aliases'] = sorted({v for v in identifiers if isinstance(v, str) and 0 < len(v) <= 160})[:128]
         schedule = scalar_fields(flight.get('_schedule'), SCHEDULE)
+        for field in DIRECTIONAL_GATE_FIELDS:
+            schedule.pop(field, None)
+        schedule.update(directional_gates(flight.get('_schedule')))
         if schedule:
             result['_schedule'] = schedule
         recovery = scalar_fields(flight.get('_parking_recovery'),
@@ -168,12 +175,17 @@ class HistorySync:
         """Missing facts in a later handoff cannot undo confirmed completion."""
         from .comatalarm import registration_key, departure_from_ber
         result = dict(old)
+        merge_directional_gates(result, incoming)
         changed_inbound = False
         for key, value in incoming.items():
-            if key in ('entry_aliases', 'created_at', '_created_at_proven', 'number', 'reference'):
+            if key in ('entry_aliases', 'created_at', '_created_at_proven', 'number', 'reference') + DIRECTIONAL_GATE_FIELDS:
                 continue
             if key == '_schedule':
                 result[key] = dict(old.get(key) or {}, **value)
+                for field in DIRECTIONAL_GATE_FIELDS:
+                    result[key].pop(field, None)
+                merge_directional_gates(result[key], old.get(key) or {})
+                merge_directional_gates(result[key], value)
             elif key in ('_inbound', '_outbound'):
                 previous = old.get(key) or {}
                 identified = bool(previous.get('id') and value.get('id'))

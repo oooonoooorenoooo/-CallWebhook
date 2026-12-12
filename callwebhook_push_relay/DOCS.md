@@ -1,5 +1,24 @@
 # Einmalige Einrichtung auf dem HA-Pi des App-Betreibers
 
+## ComatAlarm: Abflug- und Ankunftsgate (ab 1.2.40)
+
+**CallWebhook Push-Dienst auf 1.2.40 aktualisieren** und die dazugehörige
+ComatAlarm-App installieren. Die Fluganzeige zeigt das Abfluggate links vor
+dem Ankunftsgate; passende Abflug- und Ankunftssymbole unterscheiden die beiden
+Flughäfen. Unbekannte Gates bleiben offen.
+
+Der Pi übernimmt beide Gates aus den ohnehin abgerufenen FlightStats- und
+FlightAware-Antworten. Die BER-Antwort liefert nur das Gate auf der BER-Seite.
+Je Flughafen gilt bei verfügbaren Antworten der Vorrang BER, FlightStats,
+FlightAware. Die Werte und ihre jeweilige Quelle bleiben im Hintergrundcache,
+bei Geräteübergaben, in der gemeinsamen Überwachung und im Verlauf erhalten.
+Dafür sind keine zusätzlichen Anbieterabfragen oder neuen Zugangsdaten nötig.
+
+Ein Passagiergate bestätigt weder einen Standplatz noch eine tatsächliche
+Ankunft am Stand. Der vorhandene Standplatzabgleich und die AIBT-Erkennung
+verwenden weiterhin ihre bisherigen Belege. Ältere Apps können das bisherige
+BER-bezogene Gate weiterverwenden.
+
 ## ComatAlarm: Live Activities (ab 1.2.39)
 
 **CallWebhook Push-Dienst auf 1.2.39 aktualisieren**, die passende neue

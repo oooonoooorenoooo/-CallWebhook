@@ -10,6 +10,8 @@ from .apple_access import AppleAccess, AccessDenied
 from .stand_model import StandModel
 from .ber_package import BERPackageImporter
 from .live_identity import select_live_position
+from .flight_schedule import (GATE_NAMES, DIRECTIONAL_GATE_NAMES, DIRECTIONAL_GATE_FIELDS,
+                              directional_gates, merge_directional_gates, passenger_gates)
 import hashlib
 import hmac
 import json
@@ -276,6 +278,10 @@ class FlightProvider:
         if not entry or not 0 <= now-entry[0] < 24*3600 or entry[0] <= flight.get('_arrival_sources_checked_at', 0):
             return {}
         values = dict(entry[1])
+        for field in DIRECTIONAL_GATE_NAMES:
+            if flight.get(field):
+                values.pop(field, None)
+                values.pop(field+'_source', None)
         actual = stamp(values.get('aibt'))
         if ((flight.get('aibt') and actual is not None and actual != flight['aibt'])
                 or (actual and stamp(flight.get('ata')) and actual < stamp(flight['ata']))):
@@ -696,6 +702,7 @@ class FlightProvider:
                 self.schedules.request(resolved, token, now)
                 supplemental = self.schedule_changes(resolved, token, now)
                 result = dict(supplemental, **result, _checked_at=now)
+                merge_directional_gates(result, supplemental)
                 if departure_from_ber(dict(flight, **result)):
                     result.pop('aibt', None); result.pop('aibt_position', None)
                     try:
@@ -709,7 +716,6 @@ class FlightProvider:
                 self.cache[cache_key] = (now, result)
                 return result
             # Prefer BER gate evidence; other schedule sources can fill gaps.
-            from .flight_schedule import passenger_gate
             params, headers = ber_request(flight["number"], flight["reference"], flight.get("origin") == "BER")
             try:
                 if self.cooldown.get("ber", 0) > now:
@@ -727,7 +733,9 @@ class FlightProvider:
                                 result["_schedule"] = ber_schedule(row, flight.get("origin") == "BER")
                                 if result["_schedule"]:
                                     result['_schedule_observed_at'] = now
-                            result.update(passenger_gate(row.get("gate"), "BER"))
+                            departing = flight.get('origin') == 'BER'
+                            result.update(passenger_gates(row.get('gate') if departing else None,
+                                                         None if departing else row.get('gate'), 'BER', departing))
                             status = str(row.get("status", row.get("status_text", ""))).lower()
                             if any(x in status for x in ("cancel", "annull", "gestrichen")):
                                 result["cancelled"] = True
@@ -770,8 +778,13 @@ class FlightProvider:
                 result["_schedule"] = schedule
                 if schedule_observed:
                     result['_schedule_observed_at'] = schedule_observed
-                if not result.get("gate") and schedule.get("gate"):
-                    result.update(gate=schedule["gate"], gate_source=schedule["gate_source"])
+                for field in GATE_NAMES:
+                    if schedule.get(field) and (field != 'gate' or not result.get(field)):
+                        result[field] = schedule[field]
+                        if schedule.get(field+'_source'):
+                            result[field+'_source'] = schedule[field+'_source']
+                        else:
+                            result.pop(field+'_source', None)
                 for key in ("atd", "ata", "cancelled", "diverted"):
                     if not result.get(key) and schedule.get(key):
                         result[key] = schedule[key]
@@ -1275,6 +1288,7 @@ class ComatAlarm:
                     or (recovery_only and not 1_000_000_000 < reference <= now+48*3600)):
                 raise ValueError("Invalid reference")
             row = {k: f[k] for k in FIELDS if k in f}
+            row.update(directional_gates(f, strict=True))
             if recovery_only and row.get('created_at') == 0:
                 row.pop('created_at')  # History uses zero for an unknown creation date.
             created_at = row.get('created_at')
@@ -1337,6 +1351,14 @@ class ComatAlarm:
             # A stale phone repost must not erase or relabel Pi-owned gate data.
             if old.get("gate_source") and old.get("gate"):
                 row.update(gate=old["gate"], gate_source=old["gate_source"])
+            for field in DIRECTIONAL_GATE_NAMES:
+                source = field+'_source'
+                if old.get(field) and (old.get(source) or not row.get(field)):
+                    row[field] = old[field]
+                    if old.get(source):
+                        row[source] = old[source]
+                    else:
+                        row.pop(source, None)
             if departure_from_ber(row) and "_inbound" in old:
                 row["stand"] = old.get("stand")
             if recovery_only:
@@ -1537,7 +1559,7 @@ class ComatAlarm:
         for peer in ([] if central else self.db.execute("SELECT watch FROM comat_devices WHERE expires>? AND api_foreground_until>?", (now, now)).fetchall()):
             for snapshot in json.loads(peer["watch"]):
                 if same_occurrence(flight, snapshot):
-                    return {k: snapshot[k] for k in ("atd", "ata", "aibt", "fr24ID", "registration", "gate", "gate_source", "cancelled", "diverted") + ARRIVAL_FIELDS if snapshot.get(k)}
+                    return {k: snapshot[k] for k in ("atd", "ata", "aibt", "fr24ID", "registration", "gate", "gate_source", "cancelled", "diverted") + ARRIVAL_FIELDS + DIRECTIONAL_GATE_FIELDS if snapshot.get(k)}
         identity = hashlib.sha256(token.encode()).hexdigest()
         configured = getattr(self.provider, 'credentials', {})
         version = hashlib.sha256(json.dumps(configured if isinstance(configured, dict) else {},
@@ -1611,7 +1633,14 @@ class ComatAlarm:
                     and (stamp(flight.get('_checked_at')) or self.provider.schedules.last_started(query, token))):
                 self.provider.schedules.request(query, token, now)
             changes = self.provider.schedule_changes(query, token, now)
-            changes.update(self.provider.arrival_changes(query, now))
+            arrivals = self.provider.arrival_changes(query, now)
+            # A completed normal schedule keeps BER/FlightStats/Aware priority;
+            # arrival-time replies only supply still-missing display gates.
+            for field in DIRECTIONAL_GATE_NAMES:
+                if changes.get(field):
+                    arrivals.pop(field, None)
+                    arrivals.pop(field+'_source', None)
+            changes.update(arrivals)
             previous = flight.get('_inbound') or {}
             if departure_from_ber(flight) and previous.get('id') and previous.get('ata'):
                 inbound_query = self.arrival_context(dict(previous, fr24ID=previous['id'], reference=previous.get('reference') or previous['ata']), token)

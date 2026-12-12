@@ -7,6 +7,13 @@ from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
 
+GATE_NAMES = ('gate', 'departure_gate', 'arrival_gate')
+GATE_FIELDS = tuple(field for gate in GATE_NAMES for field in (gate, gate+'_source'))
+DIRECTIONAL_GATE_NAMES = GATE_NAMES[1:]
+DIRECTIONAL_GATE_FIELDS = GATE_FIELDS[2:]
+GATE_SOURCES = ('BER', 'FlightStats', 'FlightAware')
+
+
 class ScheduleCache:
     """At most two private supplemental lookups; never writes application state."""
     def __init__(self, provider):
@@ -53,9 +60,9 @@ class ScheduleCache:
         # A result belonging to another route cannot supplement this occurrence.
         if any(flight.get(k) and result.get(k) and flight[k] != result[k] for k in ('origin', 'destination')):
             result = {}
-        allowed = ('_schedule', '_schedule_observed_at', 'gate', 'gate_source', 'atd', 'ata', 'aibt', 'aibt_source',
+        allowed = ('_schedule', '_schedule_observed_at', 'atd', 'ata', 'aibt', 'aibt_source',
                    'aibt_position', 'flightawareID', 'flightstatsID', 'icao24', 'origin',
-                   'destination', 'registration', 'cancelled', 'diverted')
+                   'destination', 'registration', 'cancelled', 'diverted') + GATE_FIELDS
         self.results[key] = (now, {k: result[k] for k in allowed if k in result})
         self.results = {k: v for k, v in self.results.items() if now-v[0] < 1800}
         self.started = {k: v for k, v in self.started.items() if now-v < 1800 or k in self.tasks}
@@ -91,14 +98,57 @@ def compact(values):
     return {k:v for k,v in values.items() if v is not None and v != ""}
 
 
-def passenger_gate(value, source):
+def passenger_gate(value, source, field='gate'):
     """Provider gate evidence for prediction, never a confirmed parking stand."""
-    if not isinstance(value, str):
+    if not isinstance(value, str) or any(ord(c) < 32 or 127 <= ord(c) <= 159 for c in value):
         return {}
     value = value.strip().upper()
-    if not value or value in ("-", "--", "—", "NULL", "NONE", "N/A") or len(value) > 32 or any(ord(c) < 32 for c in value):
+    if not value or value in ("-", "--", "—", "NULL", "NONE", "N/A") or len(value) > 32:
         return {}
-    return {"gate": value, "gate_source": source}
+    return {field: value, **({field+'_source': source} if source else {})}
+
+
+def passenger_gates(departure, arrival, source, departing=False):
+    """Keep both airport gates; the legacy field still describes the BER side."""
+    result = passenger_gate(departure, source, 'departure_gate')
+    result.update(passenger_gate(arrival, source, 'arrival_gate'))
+    result.update(passenger_gate(departure if departing else arrival, source))
+    return result
+
+
+def directional_gates(values, strict=False):
+    """Normalize optional app/history gate pairs without inventing their source."""
+    result = {}
+    if not isinstance(values, dict):
+        return result
+    for field in DIRECTIONAL_GATE_NAMES:
+        if field not in values:
+            continue
+        value, source = values[field], values.get(field+'_source')
+        if source is not None and source not in GATE_SOURCES:
+            if strict:
+                raise ValueError('Invalid gate source')
+            source = None
+        if strict and (not isinstance(value, str) or len(value.strip().upper()) > 32
+                       or any(ord(c) < 32 or 127 <= ord(c) <= 159 for c in value)):
+            raise ValueError('Invalid gate field')
+        result.update(passenger_gate(value, source, field))
+    return result
+
+
+def merge_directional_gates(target, incoming, overwrite=True):
+    """Keep a gate and its optional provenance together across partial snapshots."""
+    for field in DIRECTIONAL_GATE_NAMES:
+        value = incoming.get(field)
+        if not value or (target.get(field) and not overwrite):
+            continue
+        previous = target.get(field)
+        target[field] = value
+        source = field+'_source'
+        if incoming.get(source):
+            target[source] = incoming[source]
+        elif value != previous:
+            target.pop(source, None)
 
 
 def ber_schedule(row, departing):
@@ -107,6 +157,8 @@ def ber_schedule(row, departing):
     for key, candidates in fields.items():
         result[key] = next((timestamp(row.get(k), "Europe/Berlin") for k in candidates if timestamp(row.get(k), "Europe/Berlin")), None)
     result.update(origin=row.get("dep_airport_iata"), destination=row.get("arr_airport_iata"), registration=row.get("aircraft_reg"), aircraftType=row.get("aircraft_type"))
+    result.update(passenger_gates(row.get('gate') if departing else None,
+                                 None if departing else row.get('gate'), 'BER', departing))
     return compact(result)
 
 
@@ -247,7 +299,8 @@ def _stats_row(row, official, departing):
         result = {k:value(v) for k,v in {"std":"scheduledGateDeparture", "etd":"estimatedGateDeparture", "atd":"actualRunwayDeparture", "sta":"scheduledGateArrival", "eta":"estimatedRunwayArrival", "ata":"actualRunwayArrival", "eibt":"estimatedGateArrival", "aibt":"actualGateArrival"}.items()}
         result["eta"] = result["eta"] or result["eibt"]
         equipment = _object(row.get("flightEquipment"))
-        result.update(passenger_gate(_object(row.get("airportResources")).get("departureGate" if departing else "arrivalGate"), "FlightStats"))
+        resources = _object(row.get('airportResources'))
+        result.update(passenger_gates(resources.get('departureGate'), resources.get('arrivalGate'), 'FlightStats', departing))
         result.update(origin=row.get("departureAirportFsCode"), destination=row.get("arrivalAirportFsCode"), registration=equipment.get("tailNumber"), aircraftType=equipment.get("actualEquipmentIataCode") or equipment.get("scheduledEquipmentIataCode"), cancelled=row.get("status")=="C", diverted=row.get("status")=="D")
     else:
         schedule = _object(row.get("schedule"))
@@ -265,7 +318,7 @@ def _stats_row(row, official, departing):
         if result['aibt'] is None and note.get('hasActualGateArrivalTime') is True:
             result['aibt'] = value('estimatedActualArrival', arrival)
         equipment, status = _object(row.get("equipment")), _object(row.get("status"))
-        result.update(passenger_gate((departure if departing else arrival).get("gate"), "FlightStats"))
+        result.update(passenger_gates(departure.get('gate'), arrival.get('gate'), 'FlightStats', departing))
         result.update(origin=departure.get("iata") or departure.get("fs"), destination=arrival.get("iata") or arrival.get("fs"), registration=equipment.get("tailNumber"), aircraftType=equipment.get("iata"), cancelled=status.get("statusCode")=="C" or "cancel" in str(status.get("status", "")).lower(), diverted=status.get("statusCode")=="D" or "divert" in str(status.get("status", "")).lower())
         result['_departure_day'] = _departure_day(result.get('std'), departure.get('timeZoneRegionName'), schedule.get('scheduledDeparture'))
     result.update(_numbers=_stats_numbers(row, official), flightstatsID=_provider_id(row.get('flightId')),
@@ -345,7 +398,7 @@ async def aware_lookup(session, flight, credentials, cooldown, now):
         if not _occurrence_time(flight, result):
             continue
         result["eta"] = result["eta"] or result["eibt"]
-        result.update(passenger_gate(row.get("gate_origin" if flight.get("origin") == "BER" else "gate_destination"), "FlightAware"))
+        result.update(passenger_gates(row.get('gate_origin'), row.get('gate_destination'), 'FlightAware', flight.get('origin') == 'BER'))
         numbers = [row.get(key) for key in ('ident', 'ident_iata', 'ident_icao')]
         numbers += row.get('codeshares_iata') if isinstance(row.get('codeshares_iata'), list) else []
         numbers += row.get('codeshares') if isinstance(row.get('codeshares'), list) else []

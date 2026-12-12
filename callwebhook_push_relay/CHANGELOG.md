@@ -1,3 +1,9 @@
+## 1.2.40
+
+- Überträgt Abflug- und Ankunftsgate mit jeweils eigener Quelle an die ComatAlarm-App. Die passende iPhone-Version zeigt das Abfluggate links vor dem Ankunftsgate mit getrennten Flug-Symbolen.
+- Verwendet die bereits abgerufenen FlightStats- und FlightAware-Antworten für beide Flughäfen. Das BER-Gate ergänzt ausschließlich die passende Richtung; fehlende Gates werden unabhängig voneinander aufgefüllt. Es entstehen keine zusätzlichen Anbieterabfragen.
+- Erhält beide Gate-/Quellenpaare im Hintergrundcache, bei App-Übergaben, gemeinsamer Überwachung und im Verlauf. Ältere App-Übergaben löschen keine bereits gespeicherten Pi-Gates. Das bisherige BER-bezogene Gate für Standplatzprognosen bleibt erhalten; ein Passagiergate ist kein Standplatz- oder AIBT-Nachweis.
+
 ## 1.2.39
 
 - Unterstützt ComatAlarm Live Activities auf Sperrbildschirm und Dynamic Island: eine gemeinsame Anzeige pro Gerät mit bis zu drei Flügen und der Anzahl weiterer laufender Überwachungen. Dafür sind die neue ComatAlarm-App und dieses Add-on-Update erforderlich; die App nach der Installation einmal öffnen.

@@ -1,3 +1,10 @@
+## 1.2.42
+
+- Startet ein eigenständiges, zunächst leeres Lernmodell für bestätigte BER-Ankunftsgates und echte AIBT-Koordinaten. Es übernimmt keine Lernpaare aus der bisherigen Standprognose.
+- Lernt jedes Gate getrennt; mehrere Gates dürfen derselben internen Position zugeordnet sein. Ein Flug zählt nur einmal, dieselbe Flugnummer an verschiedenen Tagen zählt jeweils neu. Erst mindestens fünf übereinstimmende Ankünfte an mindestens zwei Tagen erlauben eine Berechnung.
+- Gibt ausschließlich B01 bis B16 als berechnete Position aus, wenn eine tatsächliche AIBT vorliegt und die zugehörige Koordinate fehlt. Bestätigte andere Standzuordnungen desselben Gates verhindern eine Berechnung; eine echte AIBT-Koordinate hat immer Vorrang.
+- Überträgt den neuen Lernstand für die lokale Nutzung auf dem iPhone. Die passende App zeigt knapp „≈ B13“ und „(berechnet)“; echte Ankünfte und berechnete Ergebnisse bleiben getrennt. Es entstehen keine zusätzlichen Anbieterabfragen oder Push-Alarme.
+
 ## 1.2.41
 
 - Übernimmt die Codes 7500, 7600, 7601 und 7700 aus bereits abgerufenen FR24-Positionsdaten für die zugeordnete Flugbewegung. Die passende ComatAlarm-App zeigt den Code als kleines rot-rosa schraffiertes, blinkendes Seitenlabel und erläutert ihn nach Antippen in der Detailansicht.

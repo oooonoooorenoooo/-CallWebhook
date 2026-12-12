@@ -1,5 +1,34 @@
 # Einmalige Einrichtung auf dem HA-Pi des App-Betreibers
 
+## ComatAlarm: Berechnete Position aus dem Ankunftsgate (ab 1.2.42)
+
+**CallWebhook Push-Dienst auf 1.2.42 aktualisieren** und die dazugehörige
+ComatAlarm-App installieren. Das neue Gate-Modell startet mit einem eigenen,
+leeren Lernspeicher. Die bisherigen Standprognosen werden weitergeführt;
+ihre alten Lernpaare werden nicht in dieses Modell übernommen.
+
+Gelernt wird nur eine eindeutig zugeordnete Flugbewegung mit einem belegten
+BER-Ankunftsgate und einer echten AIBT-Koordinate, die mit der geschützten
+Standplatzliste abgeglichen wurde. Jedes Gate erhält eine eigene Zuordnung.
+Mehrere Gates dürfen zum selben Stand gehören. Derselbe Flug zählt einmal;
+beispielsweise LH194 an fünf unterschiedlichen Tagen sind fünf Ankünfte.
+Das Modell berücksichtigt die letzten 90 Tage und benötigt mindestens fünf
+übereinstimmende Ankünfte an mindestens zwei Berliner Kalendertagen.
+
+Wenn eine tatsächliche AIBT vorliegt, ihre Koordinate aber fehlt, kann die App
+eine gelernte Position **B01 bis B16** als **„≈ B13 (berechnet)“** anzeigen.
+Andere bestätigte Standzuordnungen desselben Gates zählen als Widerspruch,
+auch wenn dieser andere Stand außerhalb von B01 bis B16 liegt. Dadurch können
+Bus- oder Walk-Zuordnungen keine scheinbare Einigkeit erzeugen. Berechnete
+Positionen selbst werden niemals als neue Bestätigungen gelernt. Sobald eine
+echte AIBT-Koordinate vorliegt, entscheidet deren tatsächlicher Standabgleich.
+
+Die App speichert die neuen geprüften Lernpaare und den passenden Gate-Beleg
+für die lokale Nutzung bei einem Pi-Ausfall. Neue Modellstände werden vollständig
+abgeglichen; ein bekannter Widerspruch darf nicht durch ältere zwischengespeicherte
+Daten wieder als berechneter Stand erscheinen. Für dieses Lernen werden nur
+bereits abgerufene Flugantworten verwendet.
+
 ## ComatAlarm: FR24-Codes (ab 1.2.41)
 
 **CallWebhook Push-Dienst auf 1.2.41 aktualisieren** und die dazugehörige

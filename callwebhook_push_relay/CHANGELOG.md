@@ -1,3 +1,9 @@
+## 1.2.41
+
+- Übernimmt die Codes 7500, 7600, 7601 und 7700 aus bereits abgerufenen FR24-Positionsdaten für die zugeordnete Flugbewegung. Die passende ComatAlarm-App zeigt den Code als kleines rot-rosa schraffiertes, blinkendes Seitenlabel und erläutert ihn nach Antippen in der Detailansicht.
+- Erhält den letzten beobachteten Spezialcode im gemeinsamen Verlauf sowie bei Geräteübergaben und erneuten Abgleichen. Ein neuer normaler Code beendet die aktive Codeanzeige; fehlende oder wiederholte Daten löschen den gespeicherten Nachweis nicht.
+- Verwendet die ursprüngliche FR24-Datenzeit für Aufnahme und Zusammenführung. Die Anzeige benötigt weder weitere Anbieterabfragen noch neue Zugangsdaten und ergänzt keine Sicherheitslandungs- oder Alarmstatustexte.
+
 ## 1.2.40
 
 - Überträgt Abflug- und Ankunftsgate mit jeweils eigener Quelle an die ComatAlarm-App. Die passende iPhone-Version zeigt das Abfluggate links vor dem Ankunftsgate mit getrennten Flug-Symbolen.

@@ -1,5 +1,20 @@
 # Einmalige Einrichtung auf dem HA-Pi des App-Betreibers
 
+## ComatAlarm: FR24-Codes (ab 1.2.41)
+
+**CallWebhook Push-Dienst auf 1.2.41 aktualisieren** und die dazugehörige
+ComatAlarm-App installieren. Die App zeigt einen erkannten Code als schmales,
+rot-rosa schraffiertes und blinkendes Label rechts neben dem Operationsstreifen.
+In der Detailansicht öffnet Antippen die Erklärung; im Verlauf bleibt der zuletzt
+beobachtete Spezialcode erhalten. Die bestehenden Flugstatustexte bleiben bestehen.
+
+Der Pi verwendet dafür die ohnehin abgerufenen FR24-Positionsantworten. Code,
+Flugbewegung und ursprüngliche Datenzeit werden gemeinsam geprüft und im
+Hintergrundcache, bei Geräteübergaben und im gemeinsamen Verlauf erhalten.
+Fehlende oder ungültige Daten und wiederverwendete Antworten erzeugen keinen
+neuen Codewechsel. Eine neuere Beobachtung mit normalem Code beendet die aktive
+Codeanzeige und erhält den zuvor beobachteten Spezialcode für den Verlauf.
+
 ## ComatAlarm: Abflug- und Ankunftsgate (ab 1.2.40)
 
 **CallWebhook Push-Dienst auf 1.2.40 aktualisieren** und die dazugehörige

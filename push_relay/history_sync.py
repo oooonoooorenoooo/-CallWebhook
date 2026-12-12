@@ -13,6 +13,7 @@ from zoneinfo import ZoneInfo
 from aiohttp import web
 from .flight_schedule import DIRECTIONAL_GATE_FIELDS, directional_gates, merge_directional_gates
 from .squawk import merge_flight as merge_squawk
+from .gate_stand_model import merge_records as merge_gate_records, FIELDS as GATE_MODEL_FIELDS
 
 BERLIN = ZoneInfo('Europe/Berlin')
 PREFIX = 'PI_HISTORY_'
@@ -170,6 +171,7 @@ class HistorySync:
                     ('fr24_id', 'flight_number', 'reference_day', 'registration', 'at', 'reason'))
             if leg or isinstance(flight.get(key), dict):
                 result[key] = leg
+        merge_gate_records(result, flight, now=now, private=True)
         return result
 
     @staticmethod
@@ -180,7 +182,7 @@ class HistorySync:
         merge_directional_gates(result, incoming)
         changed_inbound = False
         for key, value in incoming.items():
-            if key in ('entry_aliases', 'created_at', '_created_at_proven', 'number', 'reference', 'squawk_state') + DIRECTIONAL_GATE_FIELDS:
+            if key in ('entry_aliases', 'created_at', '_created_at_proven', 'number', 'reference', 'squawk_state', '_gate_model_position') + DIRECTIONAL_GATE_FIELDS + GATE_MODEL_FIELDS:
                 continue
             if key == '_schedule':
                 result[key] = dict(old.get(key) or {}, **value)
@@ -227,6 +229,7 @@ class HistorySync:
         if result.get('fr24_arrival_exhausted') and not valid_exhaustion(result):
             result.pop('fr24_arrival_exhausted', None)
         merge_squawk(result, old, incoming)
+        merge_gate_records(result, old, incoming, private=True)
         return result
 
     def capture(self, flights, now=None, created_known=None, baseline=False, observed_at=None):
@@ -292,6 +295,7 @@ class HistorySync:
         for old, new in (('inbound', '_inbound'), ('outbound', '_outbound')):
             if isinstance(archived.get(old), dict):
                 record[new] = archived[old]
+        merge_gate_records(record, source, archived, now=captured_at)
         counts = archived.get('packets')
         if isinstance(counts, dict):
             values = [counts.get(k, 0) for k in ('in', 'out')]
@@ -372,6 +376,14 @@ class HistorySync:
                 completed = f['_outbound']['atd']
             if not (completed or f.get('cancelled') or f.get('diverted') or arrival_tracking_expired(f, now)):
                 continue
+            # A newly learned contradiction invalidates old estimates too.
+            # Persist the local reevaluation so cache revisions remain stable.
+            self.comat.gate_stand_model.apply(f, [], now, lambda *args: None)
+            encoded = json.dumps(f, sort_keys=True, ensure_ascii=False)
+            if encoded != row['payload']:
+                with self.db:
+                    self.db.execute('UPDATE comat_app_history SET payload=? WHERE identity=? AND payload=?',
+                                    (encoded, row['identity'], row['payload']))
             if not f.get('aibt') and arrival_tracking_expired(f, now):
                 from .aibt_recovery import in_window, describe
                 if not in_window(f, now):

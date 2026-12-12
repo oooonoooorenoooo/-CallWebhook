@@ -62,7 +62,8 @@ class ScheduleCache:
             result = {}
         allowed = ('_schedule', '_schedule_observed_at', 'atd', 'ata', 'aibt', 'aibt_source',
                    'aibt_position', 'flightawareID', 'flightstatsID', 'icao24', 'origin',
-                   'destination', 'registration', 'cancelled', 'diverted') + GATE_FIELDS
+                   'destination', 'registration', 'cancelled', 'diverted', 'ber_arrival_gate_evidence',
+                   '_aibt_coordinate_evidence') + GATE_FIELDS
         self.results[key] = (now, {k: result[k] for k in allowed if k in result})
         self.results = {k: v for k, v in self.results.items() if now-v[0] < 1800}
         self.started = {k: v for k, v in self.started.items() if now-v < 1800 or k in self.tasks}

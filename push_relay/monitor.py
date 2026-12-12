@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo
 from aiohttp import web
 from .flight_schedule import DIRECTIONAL_GATE_FIELDS
 from .squawk import merge_flight as merge_squawk
+from .gate_stand_model import merge_records as merge_gate_records
 
 FLIGHT_KEYS = ('number','reference','fr24ID','origin','destination','registration','atd','ata','aibt','aibt_source','gate','gate_source','stand','cancelled','diverted','packets') + DIRECTIONAL_GATE_FIELDS
 LIVE_KEYS = ('lat','lon','alt','gspeed','track','vspeed','on_ground','timestamp','type','hex','reg','eta','sta','squawk','source')
@@ -99,6 +100,7 @@ class Monitor:
                     previous = self.db.execute('SELECT payload FROM comat_monitor_history WHERE identity=?', (identity,)).fetchone()
                     if previous:
                         merge_squawk(f, json.loads(previous['payload']), f, now=now)
+                        merge_gate_records(f, json.loads(previous['payload']), f, now=now)
                     payload = json.dumps(f, ensure_ascii=False)
                     self.db.execute('''INSERT INTO comat_monitor_history VALUES(?,?,?,?)
                         ON CONFLICT(identity) DO UPDATE SET saved_at=excluded.saved_at,payload=excluded.payload
@@ -136,6 +138,7 @@ class Monitor:
                 existing = groups.get(key)
                 if existing and existing['_score'] > score:
                     merge_squawk(existing, existing, f, now=now)
+                    merge_gate_records(existing, existing, f, now=now)
                     existing['subscribers'].append(reader)
                     continue
                 result = select(f, FLIGHT_KEYS)
@@ -151,6 +154,7 @@ class Monitor:
                     inbound=select(f.get('_inbound'),FLIGHT_KEYS), outbound=select(f.get('_outbound'),('number','destination','atd')),
                     packets=packet_counts(f.get('packets')),
                     subscribers=(existing['subscribers'] if existing else [])+[reader], _score=score)
+                merge_gate_records(result, existing or {}, f, now=now)
                 schedule = result['schedule']
                 departed = (f.get('atd') or schedule.get('atd') or 0) <= now and bool(f.get('atd') or schedule.get('atd'))
                 at_stand = bool(f.get('aibt') or schedule.get('aibt'))

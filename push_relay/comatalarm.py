@@ -8,6 +8,9 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from .testflight import TestFlight, AppleError, failure
 from .apple_access import AppleAccess, AccessDenied
 from .stand_model import StandModel
+from .gate_stand_model import (GateStandModel, ber_evidence, mark_provider_position,
+                               merge_coordinate_evidence, COORDINATE_EVIDENCE,
+                               merge_records as merge_gate_records, FIELDS as GATE_MODEL_FIELDS)
 from .ber_package import BERPackageImporter
 from .live_identity import select_live_position
 from .squawk import (observe as observe_squawk, merge_flight as merge_squawk,
@@ -31,7 +34,7 @@ from aiohttp import ClientSession, ClientTimeout, ClientError, web
 
 BUNDLE_ID = "de.comatalarm.app.ios.U98PKCA4W7"
 FLAGS = ("alarmTakeoff", "alarmPrelanding", "alarmLanded", "alarmGate", "alarmParking", "alarmCancelled", "alarmDiverted")
-FIELDS = ("id", "number", "reference", "created_at", "fr24ID", "origin", "destination", "atd", "ata", "aibt", "gate", "registration", "cancelled", "diverted", "packets", "stand", "repair_arrival", "track_outbound", "outbound_number", "aibt_source", "aibt_position", "fr24_arrival_exhausted", "icao24", "callsign", "squawk_state")
+FIELDS = ("id", "number", "reference", "created_at", "fr24ID", "origin", "destination", "atd", "ata", "aibt", "gate", "registration", "cancelled", "diverted", "packets", "stand", "repair_arrival", "track_outbound", "outbound_number", "aibt_source", "aibt_position", "fr24_arrival_exhausted", "icao24", "callsign", "squawk_state", COORDINATE_EVIDENCE)
 ARRIVAL_FIELDS = ('aibt_source', 'aibt_position', 'fr24_arrival_exhausted',
                   '_arrival_sources_checked_at', '_arrival_sources_status', '_arrival_position_samples',
                   'flightawareID', 'flightstatsID', 'icao24', 'callsign')
@@ -280,6 +283,7 @@ class FlightProvider:
         if not entry or not 0 <= now-entry[0] < 24*3600 or entry[0] <= flight.get('_arrival_sources_checked_at', 0):
             return {}
         values = dict(entry[1])
+        mark_provider_position(values, flight, now)
         for field in DIRECTIONAL_GATE_NAMES:
             if flight.get(field):
                 values.pop(field, None)
@@ -315,6 +319,7 @@ class FlightProvider:
             logging.warning('ComatAlarm arrival_sources_failed kind=%s', type(exception).__name__)
             values = {'_arrival_sources_status': 'paused'}
         self.arrival_results[key] = (now, dict(values, _arrival_sources_checked_at=now))
+        mark_provider_position(self.arrival_results[key][1], flight, now)
         self.arrival_results = {k: value for k, value in self.arrival_results.items() if now-value[0] < 24*3600}
         self.arrival_started = {k: value for k, value in self.arrival_started.items() if now-value < 24*3600 or k in self.arrival_tasks}
         while len(self.arrival_results) > 256:
@@ -341,6 +346,7 @@ class FlightProvider:
         result = self.schedules.get(flight, token, now)
         if not result or result['_schedule_checked_at'] <= flight.get('_schedule_checked_at', 0):
             return {}
+        mark_provider_position(result, flight, now)
         # Supplemental observations may fill gaps; they never replace confirmed
         # runway events or an identified route with an older cached response.
         for key in ('atd', 'ata', 'aibt', 'origin', 'destination'):
@@ -553,7 +559,8 @@ class FlightProvider:
                     if self.background_schedules:
                         result.update(self.request_arrival(resolved, now, credentials))
                     else:
-                        result.update(await self.arrivals.lookup(session, resolved, now, credentials=credentials))
+                        values = await self.arrivals.lookup(session, resolved, now, credentials=credentials)
+                        result.update(mark_provider_position(values, resolved, now))
 
             async def fetch_fr24(path, params):
                 identity = cache_key[0]
@@ -636,6 +643,7 @@ class FlightProvider:
                         for key, field in (('icao24', 'hex'), ('callsign', 'callsign')):
                             if identity_row.get(field): result[key] = identity_row[field]
                         result.update(evidence)
+                        mark_provider_position(result, flight, now)
                         complete = bool(evidence.get('aibt') and position(dict(flight, **result)))
                         result['_arrival_event_status'] = 'accepted' if complete else 'incomplete' if evidence.get('aibt') else 'no_match'
                         if not complete:
@@ -729,6 +737,10 @@ class FlightProvider:
                     provider_http_status("BER", response, self.cooldown, "ber", now)
                     if response.status == 200:
                         body = await response.json()
+                        gate_proof = ber_evidence(body.get('data', {}).get('items'),
+                            dict(flight, **{k: v for k, v in result.items() if v is not None}), now)
+                        if gate_proof:
+                            result['ber_arrival_gate_evidence'] = gate_proof
                         for row in body.get("data", {}).get("items", []):
                             aliases = [row.get("flight_number", "")] + row.get("code_shares", [])
                             if flight["number"] not in [re.sub(r"\s", "", a).upper() for a in aliases if isinstance(a, str)]:
@@ -980,6 +992,7 @@ class ComatAlarm:
         self.testflight = TestFlight(self.db)
         self.apple_access = AppleAccess(self.relay, self.testflight)
         self.stand_model = StandModel(self.db, protect_index, unprotect_index)
+        self.gate_stand_model = GateStandModel(self.db, protect_index, unprotect_index)
         self.ber_importer = BERPackageImporter(self.stand_model, self.apple_access.store)
         self.stand_access_cache = {}
         self.last_monitor_report = 0
@@ -1131,9 +1144,11 @@ class ComatAlarm:
         return access
 
     def stand_metadata(self, access):
-        result = {'stand_model_supported': True, 'stand_model_authorized': bool(access)}
+        result = {'stand_model_supported': True, 'stand_model_authorized': bool(access),
+                  'gate_model_sync_supported': bool(access)}
         if access:
             result['stand_model'] = self.stand_model.metadata()
+            result['gate_stand_model'] = self.gate_stand_model.metadata()
             result['stand_model_administrator'] = access['administrator']
             if access['administrator']:
                 result['stand_package_import_status'] = self.ber_importer.status
@@ -1143,9 +1158,12 @@ class ComatAlarm:
         if access and self.stand_model.ready:
             for flight in flights:
                 flight['_stand_prediction'] = self.stand_model.apply(flight, now, match_stand)
+                self.gate_stand_model.apply(flight, self.stand_model.positions(), now, match_stand)
         else:
             for flight in flights:
                 flight.pop('_stand_prediction', None)
+                for field in GATE_MODEL_FIELDS:
+                    flight.pop(field, None)
         return flights
 
     def master(self, request):
@@ -1227,6 +1245,11 @@ class ComatAlarm:
         arrival_sync = body.get('arrivals_sync') is True
         history_sync = body.get('history_sync') is True
         live_activity_sync = body.get('live_activity_sync') is True
+        gate_model_sync = body.get('gate_model_sync') is True
+        if 'gate_model_sync' in body and not isinstance(body['gate_model_sync'], bool):
+            raise ValueError('Invalid gate model synchronization')
+        if gate_model_sync and (arrival_sync or history_sync or live_activity_sync or body.get('stand_sync') is True):
+            raise ValueError('Conflicting synchronization channels')
         if 'live_activity_sync' in body and not isinstance(body['live_activity_sync'], bool):
             raise ValueError('Invalid live activity synchronization')
         if live_activity_sync and (arrival_sync or history_sync or body.get('stand_sync') is True):
@@ -1234,7 +1257,11 @@ class ComatAlarm:
         # Flight changes and the resumable stand-model upload share this route.
         # Coalesced handoffs must fit beside uploads without delaying a new watch;
         # paid provider polling remains separately bounded by the worker budget.
-        self.relay.limit(('comat-live:' if live_activity_sync else 'comat-history:' if history_sync else 'comat-arrivals:' if arrival_sync else 'comat-watch:') + device['id'], 60 if history_sync else 30 if arrival_sync else 24, 60)
+        if gate_model_sync:
+            # Cache-only pages cannot consume the live watch/handoff budget.
+            self.relay.limit('comat-gate-model:' + device['id'], 120, 60)
+        else:
+            self.relay.limit(('comat-live:' if live_activity_sync else 'comat-history:' if history_sync else 'comat-arrivals:' if arrival_sync else 'comat-watch:') + device['id'], 60 if history_sync else 30 if arrival_sync else 24, 60)
         access = await self.bind_stand_access(device, body)
         # Authorization may await Firebase while the worker stores a newer
         # milestone. Re-authenticate and merge from the current snapshot, never
@@ -1245,6 +1272,10 @@ class ComatAlarm:
         if live_activity_sync:
             return web.json_response(self.live_activities.synchronize(device, body, access, time.time()),
                                      headers={'Cache-Control': 'no-store'})
+        if gate_model_sync:
+            if not access:
+                raise web.HTTPForbidden(text='Firebase device approval required for gate model')
+            return web.json_response(self.gate_stand_model.read(body, time.time()), headers={'Cache-Control': 'no-store'})
         if history_sync:
             if not access:
                 raise web.HTTPForbidden(text='Firebase device approval required for history')
@@ -1348,6 +1379,10 @@ class ComatAlarm:
                 if old.get(key):
                     row[key] = old[key]
             merge_squawk(row, old, f, now=now)
+            merge_coordinate_evidence(row, row, old)
+            # Only Pi-created evidence survives handoff; client estimates and
+            # source labels cannot manufacture new training observations.
+            merge_gate_records(row, old, now=now, private=True)
             if old.get('_arrival_recovery_only'):
                 row['_arrival_recovery_only'] = True
             if row.get('fr24_arrival_exhausted') and not valid_exhaustion(row):
@@ -1570,6 +1605,10 @@ class ComatAlarm:
                     state = merge_squawk(dict(flight, fr24ID=expected), flight, snapshot, now=now).get('squawk_state')
                     if state:
                         result['squawk_state'] = state
+                    projected = merge_gate_records(dict(flight, **result), flight, snapshot, now=now, private=True)
+                    for field in GATE_MODEL_FIELDS + ('_gate_model_position',):
+                        if field in projected:
+                            result[field] = projected[field]
                     return result
         identity = hashlib.sha256(token.encode()).hexdigest()
         configured = getattr(self.provider, 'credentials', {})
@@ -1639,7 +1678,11 @@ class ComatAlarm:
             from .aibt_recovery import position as arrival_position
             if (not departure_from_ber(flight) and arrival_position(flight)
                     and not (flight.get('track_outbound') and not (flight.get('_outbound') or {}).get('atd'))):
-                continue
+                # Consume only an already completed BER response for this leg.
+                # A finished coordinate never starts another schedule request.
+                ready = self.provider.schedule_changes(dict(flight, _central=True), token, now)
+                if not ready.get('ber_arrival_gate_evidence'):
+                    continue
             eligible.append(flight)
         pending, landing_receipts = [], []
         for flight in sorted(eligible, key=lambda f: self.provider.schedules.last_started(dict(f, _central=True), token)):
@@ -1647,11 +1690,15 @@ class ComatAlarm:
             # cache refreshes are offered oldest-first, so a2-task limit cannot
             # repeatedly select the same first two flights and starve the rest.
             query = self.arrival_context(dict(flight, _central=True), token)
-            if (not aibt_recovery.fr24_exhausted(flight)
+            gate_only = bool(arrival_position(flight) and not (flight.get('track_outbound')
+                             and not (flight.get('_outbound') or {}).get('atd')))
+            if (not gate_only and not aibt_recovery.fr24_exhausted(flight)
                     and (stamp(flight.get('_checked_at')) or self.provider.schedules.last_started(query, token))):
                 self.provider.schedules.request(query, token, now)
             changes = self.provider.schedule_changes(query, token, now)
-            arrivals = self.provider.arrival_changes(query, now)
+            if gate_only:
+                changes = {k: changes[k] for k in ('ber_arrival_gate_evidence',) if k in changes}
+            arrivals = {} if gate_only else self.provider.arrival_changes(query, now)
             # A completed normal schedule keeps BER/FlightStats/Aware priority;
             # arrival-time replies only supply still-missing display gates.
             for field in DIRECTIONAL_GATE_NAMES:
@@ -1674,6 +1721,13 @@ class ComatAlarm:
                 continue
             updated = dict(flight, **changes)
             merge_squawk(updated, flight, changes, now=now)
+            merge_gate_records(updated, flight, changes, now=now, private=True)
+            if self.stand_model.ready:
+                self.gate_stand_model.apply(updated, positions, now, match_stand, learn=True)
+            if gate_only:
+                # This cache-only path cannot create a parking/gate transition.
+                flight.clear(); flight.update(updated)
+                continue
             if updated.get('aibt_position') and not aibt_recovery.position(updated):
                 updated.update(aibt_position=None, stand=None)
             if not departure_from_ber(updated) and (updated.get('ata') or updated.get('aibt')):
@@ -1892,6 +1946,7 @@ class ComatAlarm:
                         point = (changes["_inbound"] or {}).get("aibt_position")
                         changes["stand"] = match_stand(point, positions) if point else None
                     updated = dict(flight, **changes)
+                    merge_coordinate_evidence(updated, flight, changes)
                     if updated.get('aibt_position') and not aibt_recovery.position(updated) and not departure_from_ber(updated):
                         changes.update(aibt_position=None, stand=None)
                         updated.update(changes)
@@ -1911,6 +1966,9 @@ class ComatAlarm:
                         updated.update(changes)
                     updated.update(changes)
                     merge_squawk(updated, flight, changes, now=now)
+                    merge_gate_records(updated, flight, changes, now=now, private=True)
+                    if access and self.stand_model.ready:
+                        self.gate_stand_model.apply(updated, positions, now, match_stand, learn=True)
                     message = aibt_recovery.receipt(updated, flight, now)
                     if message:
                         updated['_arrival_event_logged_at'] = now
@@ -2035,6 +2093,9 @@ class ComatAlarm:
                 changes.update(aibt_recovery.attempt_update(flight, now, lookup_error, retry_at))
             updated = dict(flight, **changes)
             merge_squawk(updated, flight, changes, now=now)
+            merge_gate_records(updated, flight, changes, now=now, private=True)
+            if self.stand_model.ready:
+                self.gate_stand_model.apply(updated, positions, now, match_stand, learn=True)
             if updated.get('aibt_position') and not aibt_recovery.position(updated):
                 updated.pop('aibt_position', None)
                 updated.pop('stand', None)
@@ -2067,7 +2128,7 @@ class ComatAlarm:
                 identity = updated["number"] + ":" + day + ":" + event
                 event_id = hashlib.sha256(identity.encode()).hexdigest()
                 state = {k:updated[k] for k in ("id","atd","ata","aibt","stand",
-                        'aibt_source', 'aibt_position', 'fr24_arrival_exhausted') if updated.get(k)}
+                        'aibt_source', 'aibt_position', 'fr24_arrival_exhausted', COORDINATE_EVIDENCE) if updated.get(k)}
                 if '_stand_prediction' in updated:
                     prediction = updated['_stand_prediction'] or {}
                     state['prediction'] = prediction.get('text', '')

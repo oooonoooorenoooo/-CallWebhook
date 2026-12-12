@@ -8,6 +8,7 @@ import json
 import math
 from .flight_schedule import merge_directional_gates
 from .squawk import merge_flight as merge_squawk
+from .gate_stand_model import merge_records as merge_gate_records, FIELDS as GATE_MODEL_FIELDS
 
 
 class SharedMonitoring:
@@ -117,7 +118,7 @@ class SharedMonitoring:
                     continue
                 prior = next((f for f in union if same_occurrence(f, flight)), None)
                 if prior is None:
-                    union.append(merge_squawk(dict(flight), now=now))
+                    union.append(merge_gate_records(merge_squawk(dict(flight), now=now), now=now, private=True))
                 else:
                     merge_directional_gates(prior, flight,
                         overwrite=flight.get('_checked_at', 0) > prior.get('_checked_at', 0))
@@ -128,6 +129,7 @@ class SharedMonitoring:
                         if flight.get(key) and not prior.get(key):
                             prior[key] = flight[key]
                     merge_squawk(prior, prior, flight, now=now)
+                    merge_gate_records(prior, prior, flight, now=now, private=True)
                     if flight.get('_checked_at', 0) > prior.get('_checked_at', 0):
                         for key in ('_live', '_schedule', '_schedule_observed_at', '_checked_at', 'gate', 'gate_source',
                                     '_landing_alert', '_stand_prediction'):
@@ -141,6 +143,7 @@ class SharedMonitoring:
                     if existing is not None:
                         merge_directional_gates(existing, flight, overwrite=False)
                         merge_squawk(existing, existing, flight, now=now)
+                        merge_gate_records(existing, existing, flight, now=now, private=True)
                         # Share the provider decision without copying a new
                         # milestone over the recipient's notification baseline.
                         marker = flight.get('fr24_arrival_exhausted')
@@ -155,7 +158,8 @@ class SharedMonitoring:
                 if clean != watch:
                     # Code metadata is shared without scheduling another provider
                     # pass. Subscription/gate changes keep their existing behavior.
-                    without_codes = lambda rows: [{k: v for k, v in f.items() if k != 'squawk_state'} for f in rows]
+                    without_codes = lambda rows: [{k: v for k, v in f.items()
+                        if k not in ('squawk_state', '_gate_model_position') + GATE_MODEL_FIELDS} for f in rows]
                     reset_poll = without_codes(clean) != without_codes(watch)
                     self.db.execute('UPDATE comat_devices SET watch=?,last_poll=CASE WHEN ? THEN 0 ELSE last_poll END WHERE id=? AND watch=?',
                                     (json.dumps(clean), reset_poll, device['id'], device['watch']))

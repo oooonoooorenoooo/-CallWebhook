@@ -83,7 +83,7 @@ class ArrivalMarkerContracts(unittest.TestCase):
 
 class ArrivalProviderContracts(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        self.flight = occurrence()
+        self.flight = occurrence(ata=NOW-1800)
         self.http = ArrivalHTTP(NOW, NOW-300)
         self.provider = self.new_provider()
         for target, replacement in (
@@ -99,6 +99,27 @@ class ArrivalProviderContracts(unittest.IsolatedAsyncioTestCase):
         provider = FlightProvider()
         provider.arrivals.lookup = AsyncMock(return_value={})
         return provider
+
+    async def test_gate_event_appears_after_touchdown(self):
+        from push_relay.aibt_recovery import fast_due
+        flight = occurrence(ata=NOW-90, _arrival_fast=True, _schedule={'eibt': NOW+240})
+        first = await self.provider.lookup(flight, 'test-token', NOW)
+        self.assertNotIn('fr24_arrival_exhausted', first)
+        flight.update(first)
+        self.assertFalse(fast_due(flight, NOW+15))
+        self.assertTrue(fast_due(flight, NOW+60))
+        flight['_schedule']['eibt'] = NOW+40
+        self.assertTrue(fast_due(flight, NOW+15))
+        self.http.events = [dict(type='gate_arrival', timestamp=NOW+12,
+            details={'gate_lat':52.3607,'gate_lon':13.51047})]
+        self.http.now = NOW+15
+        self.provider.plan_batches([(flight,'test-token')], NOW+15)
+        result = await self.provider.lookup(flight, 'test-token', NOW+15)
+        self.assertEqual(result['aibt'], NOW+12)
+        self.assertEqual(result['aibt_position']['source'], 'fr24_gate_reference')
+        self.assertEqual(result['aibt_position']['longitude'], 13.51047)
+        self.assertFalse(fast_due(dict(flight, **result), NOW+90))
+        self.assertEqual([x[1] for x in self.http.calls], ['historic/flight-events/light']*2)
 
     async def test_first_empty_reply_stops_other_device_and_token_after_cache_expiry(self):
         first = await self.provider.lookup(self.flight, 'synthetic-token-one', NOW)
@@ -158,14 +179,14 @@ class ArrivalProviderContracts(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('aibt_position', result)
 
     async def test_stale_batch_plan_cannot_send_an_exhausted_leg_with_another_flight(self):
-        first = dict(self.flight, _arrival_fast=True)
+        first = dict(self.flight, _arrival_fast=True, ata=NOW-300)
         other = dict(first, number='LH909', fr24ID='other-real-leg', registration='D-OTHER')
         entries = [(first, 'synthetic-token'), (other, 'synthetic-token')]
         self.provider.plan_batches(entries, NOW)
         await self.provider.lookup(first, 'synthetic-token', NOW)
         self.assertIn('abc123', self.http.calls[0][2]['flight_ids'].split(','))
-        # The first leg has no marker in this stale scheduling snapshot; the
-        # provider nevertheless already knows its first reply was unusable.
+        # An explicit terminal marker must still invalidate a stale plan.
+        self.provider.remember_arrival_exhaustion(exhaustion_marker(first, NOW))
         self.http.now = NOW+61
         self.provider.plan_batches(entries, NOW+61)
         await self.provider.lookup(other, 'synthetic-token', NOW+61)

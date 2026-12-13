@@ -538,6 +538,12 @@ class FlightProvider:
         async with ClientSession(timeout=ClientTimeout(total=10)) as session:
             def exhaust_arrival(reason):
                 resolved = dict(flight, **{k: v for k, v in result.items() if v is not None})
+                # A gate event cannot be expected at touchdown. Only terminal
+                # recovery may persist a miss across devices and restarts.
+                if token and not valid_exhaustion(resolved) and fast_candidate(resolved, now):
+                    result['_arrival_event_status'] = 'pending'
+                    result.setdefault('_arrival_event_checked_at', now)
+                    return
                 marker = (resolved['fr24_arrival_exhausted'] if valid_exhaustion(resolved) else
                           exhaustion_marker(resolved, now, reason))
                 result['fr24_arrival_exhausted'] = marker
@@ -552,9 +558,10 @@ class FlightProvider:
                 if (not in_window(resolved, now) or position(resolved)
                         or flight.get('_skip_parking_recovery') or fallback_called):
                     return
-                if fr24_exhausted(resolved) or not token:
-                    exhaust_arrival('unavailable' if not token else 'no_data')
-                    resolved.update(fr24_arrival_exhausted=result['fr24_arrival_exhausted'])
+                if fr24_exhausted(resolved) or not token or result.get('_arrival_event_status') == 'pending':
+                    if not token or fr24_exhausted(resolved):
+                        exhaust_arrival('unavailable' if not token else 'no_data')
+                        resolved.update(fr24_arrival_exhausted=result['fr24_arrival_exhausted'])
                     fallback_called = True
                     if self.background_schedules:
                         result.update(self.request_arrival(resolved, now, credentials))

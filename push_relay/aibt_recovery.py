@@ -57,9 +57,25 @@ def fast_candidate(flight, now):
                 and not departure_from_ber(flight) and not flight.get('cancelled') and not flight.get('diverted'))
 
 
+def gate_poll_interval(flight, now):
+    """Use a forecast only for cadence. Never infer an actual in-block time."""
+    from .comatalarm import stamp
+    schedule = flight.get('_schedule')
+    eta = stamp(flight.get('eibt')) or (stamp(schedule.get('eibt')) if isinstance(schedule, dict) else None)
+    if flight.get('aibt'):
+        return 30
+    if eta and -60 <= eta-now <= 60:
+        return 15
+    if eta and 60 < eta-now <= 180:
+        return 30
+    return 60
+
+
 def fast_due(flight, now):
     from .comatalarm import stamp
     checked = max(stamp(flight.get('_arrival_event_checked_at')) or 0, stamp(flight.get('_arrival_sources_checked_at')) or 0)
+    if flight.get('_arrival_event_status') == 'pending' and not fr24_exhausted(flight):
+        return fast_candidate(flight, now) and now-checked >= gate_poll_interval(flight, now)
     return fast_candidate(flight, now) and now-checked >= FAST_INTERVAL
 
 
@@ -70,6 +86,7 @@ def receipt(flight, previous, now):
             and now-previous.get('_arrival_event_logged_at', 0) < 300):
         return None
     message = {
+        'pending': 'FR24-Ankunft noch unvollständig · erneute Ereignisabfrage während der Rollphase',
         'accepted': 'FR24 gate_arrival: Antwort enthält passende AIBT',
         'no_match': 'FR24 ohne passende Ankunftsdaten · weitere Quellen übernehmen; kein weiterer FR24-Ankunftsabruf',
         'incomplete': 'FR24-AIBT übernommen · Koordinate fehlt; weitere Quellen übernehmen',

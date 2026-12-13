@@ -246,7 +246,7 @@ class AIBTWorkerPipelineTests(unittest.IsolatedAsyncioTestCase):
         await self.tick(15)
         self.assertEqual(self.comat.sender.await_count, 1, 'The first recovered stand is a single parking milestone')
 
-    async def test_later_alternative_data_is_accepted_without_any_fr24_retry(self):
+    async def test_active_event_retries_stop_after_transition_to_archive(self):
         await self.prepare(attempts=0)
         for elapsed in (0, 301, 602, 903, 1204, 1505):
             await self.tick(elapsed)
@@ -255,7 +255,7 @@ class AIBTWorkerPipelineTests(unittest.IsolatedAsyncioTestCase):
         await self.tick(1806)
         self.assertEqual(self.watched('reno')[0]['stand'], 'B06')
         self.assertEqual(self.watched('reno')[0]['_aibt_recovery_attempts'], 7)
-        self.assertEqual(len(self.http.calls), 1, 'An empty FR24 response exhausts only this arrival leg')
+        self.assertEqual(len(self.http.calls), 3, 'Two active checks plus one final late lookup')
 
     async def test_valid_unmatched_coordinate_stays_local_and_does_not_request_an_external_stand(self):
         old = {'latitude': 52.36, 'longitude': 13.49, 'timestamp': self.flight['aibt']}
@@ -316,9 +316,9 @@ class AIBTWorkerPipelineTests(unittest.IsolatedAsyncioTestCase):
         self.alternative_position()
         await self.tick(61)
         self.assertEqual(self.watched('reno')[0]['stand'], 'B06')
-        self.assertEqual(self.http.calls, [])
+        self.assertEqual([x[1] for x in self.http.calls], ['historic/flight-events/light'])
 
-    async def test_429_failure_never_retries_this_leg_and_preserves_attempt_count(self):
+    async def test_429_respects_cooldown_without_permanent_exhaustion(self):
         await self.prepare()
         self.http.status = 429
         await self.tick()
@@ -327,10 +327,11 @@ class AIBTWorkerPipelineTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(saved['_parking_recovery']['state'], 'pending',
                          'FR24 cooldown cannot pause independent arrival sources')
         self.assertGreater(self.provider.cooldown[hashlib.sha256(b'private-api-token').hexdigest()], self.now)
-        self.assertIn('fr24_arrival_exhausted', saved)
+        self.assertNotIn('fr24_arrival_exhausted', saved)
         await self.tick(61)
-        await self.tick(602)
         self.assertEqual(len(self.http.calls), 1)
+        await self.tick(602)
+        self.assertEqual(len(self.http.calls), 2)
 
     async def test_repair_stops_at_24h_and_handoff_retains_only_existing_pending_watch(self):
         await self.prepare()

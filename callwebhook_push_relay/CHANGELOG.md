@@ -1,3 +1,19 @@
+## 1.2.43
+
+Während der ersten 25 Minuten nach der Landung bleibt ein fehlendes oder
+unvollständiges FR24-Ereignis für bekannte Flug-IDs vorläufig. Der Dienst fragt
+`gate_arrival` bei ausstehendem Positionsbeleg nach 60 Sekunden erneut ab.
+Bei einer erwarteten Standankunft in ein bis drei Minuten sind es 30 Sekunden,
+innerhalb einer Minute vor oder nach der Prognose 15 Sekunden. Bei bereits
+bestätigter AIBT ohne Position beträgt das Intervall 30 Sekunden. Anbieterlimits
+und Sperrzeiten haben Vorrang. Die Zeitprognose ersetzt keine tatsächliche AIBT.
+
+Die alternativen Quellen bleiben im 15-Sekunden-Zyklus verfügbar. Eine gültige
+Position zur bestätigten AIBT beendet die Suche. FR24-Gatereferenzpunkte aus
+`details.gate_lat` und `details.gate_lon` bleiben als solche gekennzeichnet.
+Es werden keine zusätzlichen historischen Flugspuren abgerufen. Bereits
+gespeicherte endgültige Sperren älterer Versionen werden nicht zurückgesetzt.
+
 ## 1.2.42
 
 - Startet ein eigenständiges, zunächst leeres Lernmodell für bestätigte BER-Ankunftsgates und echte AIBT-Koordinaten. Es übernimmt keine Lernpaare aus der bisherigen Standprognose.

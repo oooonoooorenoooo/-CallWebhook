@@ -1,8 +1,24 @@
 # Einmalige Einrichtung auf dem HA-Pi des App-Betreibers
 
+## ComatAlarm – FR24 während der Rollphase (ab 1.2.43)
+
+Während der ersten 25 Minuten nach der Landung bleibt ein fehlendes oder
+unvollständiges FR24-Ereignis für bekannte Flug-IDs vorläufig. Der Dienst fragt
+`gate_arrival` bei ausstehendem Positionsbeleg nach 60 Sekunden erneut ab.
+Bei einer erwarteten Standankunft in ein bis drei Minuten sind es 30 Sekunden,
+innerhalb einer Minute vor oder nach der Prognose 15 Sekunden. Bei bereits
+bestätigter AIBT ohne Position beträgt das Intervall 30 Sekunden. Anbieterlimits
+und Sperrzeiten haben Vorrang. Die Zeitprognose ersetzt keine tatsächliche AIBT.
+
+Die alternativen Quellen bleiben im 15-Sekunden-Zyklus verfügbar. Eine gültige
+Position zur bestätigten AIBT beendet die Suche. FR24-Gatereferenzpunkte aus
+`details.gate_lat` und `details.gate_lon` bleiben als solche gekennzeichnet.
+Es werden keine zusätzlichen historischen Flugspuren abgerufen. Bereits
+gespeicherte endgültige Sperren älterer Versionen werden nicht zurückgesetzt.
+
 ## ComatAlarm: Berechnete Position aus dem Ankunftsgate (ab 1.2.42)
 
-**CallWebhook Push-Dienst auf 1.2.42 aktualisieren** und die dazugehörige
+**CallWebhook Push-Dienst auf 1.2.43 aktualisieren** und die dazugehörige
 ComatAlarm-App installieren. Das neue Gate-Modell startet mit einem eigenen,
 leeren Lernspeicher. Die bisherigen Standprognosen werden weitergeführt;
 ihre alten Lernpaare werden nicht in dieses Modell übernommen.
@@ -96,6 +112,7 @@ Für eine Ankunft werden die tatsächliche AIBT und eine zu dieser Zeit gehören
 Latitude/Longitude benötigt. Der Pi ordnet diese Koordinate dem vorhandenen
 BER-Standplatzbestand zu. Ein externer Stand- oder Gatecode ist dafür nicht nötig.
 
+Seit 1.2.43 gilt der folgende Abbruch erst außerhalb der aktiven Rollphase.
 Nach einer leeren, unvollständigen oder fehlgeschlagenen FR24-Ankunftsantwort
 endet der automatische FR24-Versuch für genau diese Flugbewegung. Die Entscheidung
 wird gespeichert und über gemeinsame Überwachung und Verlauf weitergegeben.
@@ -586,12 +603,8 @@ die App deshalb zusätzlich ihre Revision mit dem Pi ab.
 ### AIBT-Koordinaten nachladen (ab 1.2.28)
 
 Ein bestätigter AIBT-Zeitpunkt beendet den Koordinatenabruf nicht mehr. Der Pi
-übernimmt zunächst die Koordinate aus dem FR24-Gate-Arrival-Ereignis. Falls dort
-noch keine verwertbare BER-Koordinate vorliegt, prüft er die historische
-Momentaufnahme und anschließend bei Bedarf die Spur der exakten FR24-Flug-ID.
-Spurpunkte müssen innerhalb von 60 Sekunden um AIBT, nach ATA und vor einem
-gegebenenfalls bekannten Folgeabflug liegen, in BER sein und höchstens 5 km/h
-Bodengeschwindigkeit haben. Fremde Flug-IDs und beliebige aktuelle Positionen
+übernimmt zunächst die Koordinate aus dem FR24-Gate-Arrival-Ereignis. Seit 1.2.37 erfolgt bei fehlenden
+Koordinaten kein automatischer Abruf von FR24-Spuren oder Momentaufnahmen. Fremde Flug-IDs und beliebige aktuelle Positionen
 werden nicht als Standplatzbeleg verwendet.
 
 Für im Pi gespeicherte, noch registrierte Flüge mit AIBT jünger als 24 Stunden

@@ -100,7 +100,7 @@ class FastAlertPollingTests(unittest.IsolatedAsyncioTestCase):
             return True
         self.comat.sender.side_effect = assert_atomic
         await self.tick(15)
-        self.assertEqual(self.http.calls, [], 'The first empty FR24 reply remains final for this leg')
+        self.assertEqual(self.http.calls, [], 'No extra charge before the next gate check')
         self.assertEqual(self.comat.sender.await_count, 2)
         self.assertEqual(self.row('reno')['last_poll'], self.now, 'Fast work cannot postpone regular airborne polling')
         for offset in (30, 45, 60):
@@ -152,7 +152,7 @@ class FastAlertPollingTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(saved['aibt_source'], 'FlightStats')
             self.assertFalse(saved.get('aibt_position'))
             self.assertFalse(saved.get('stand'))
-            self.assertIn('fr24_arrival_exhausted', saved)
+            self.assertNotIn('fr24_arrival_exhausted', saved)
         self.comat.sender.assert_not_awaited()
         self.assertEqual([call[1] for call in self.http.calls], ['historic/flight-events/light'])
 
@@ -190,7 +190,7 @@ class FastAlertPollingTests(unittest.IsolatedAsyncioTestCase):
             await self.tick(offset)
         self.assertEqual(self.comat.sender.await_count, 2, 'Each recipient gets only the first confirmed stand')
         self.assertEqual([call[1] for call in self.http.calls], ['historic/flight-events/light'],
-                         'Completing parking cannot retry the exhausted FR24 occurrence')
+                         'A completed stand needs no additional request')
 
     async def test_fifteen_event_ids_share_one_call_and_429_never_fans_out(self):
         tracked = self.taxi_flights(16)
@@ -202,7 +202,7 @@ class FastAlertPollingTests(unittest.IsolatedAsyncioTestCase):
         self.assertCountEqual([identifier for c in calls for identifier in c[2]['flight_ids'].split(',')],
                               [f['fr24ID'] for f in tracked])
         await self.tick(15)
-        self.assertEqual(len(self.http.calls), 2, 'Every empty member must leave the FR24 batch permanently')
+        self.assertEqual(len(self.http.calls), 2, 'No second charge after only 15 seconds without a forecast')
         fresh = self.taxi_flights(17)[-1]
         self.http.flights[fresh['fr24ID']] = fresh
         await self.own(flights=tracked+[fresh])
@@ -212,7 +212,7 @@ class FastAlertPollingTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.http.calls[-1][2]['flight_ids'], fresh['fr24ID'])
         await self.tick(45)
         self.assertEqual(len(self.http.calls), 3)
-        self.assertTrue(all(f.get('fr24_arrival_exhausted') for f in self.watched('reno')))
+        self.assertTrue(all(not f.get('fr24_arrival_exhausted') for f in self.watched('reno')))
         self.assertGreater(self.comat.provider.cooldown[hashlib.sha256(b'private-api-token').hexdigest()], self.now+45)
         self.comat.sender.assert_not_awaited()
 
@@ -233,7 +233,7 @@ class FastAlertPollingTests(unittest.IsolatedAsyncioTestCase):
                                     for f in saved if f['fr24ID'] in {x['fr24ID'] for x in tracked[:12]}))
         first_minute = [c for c in self.http.calls if self.now <= c[0] < self.now+60]
         self.assertEqual(len(first_minute), 5)
-        self.assertEqual(sum(c[1] == 'historic/flight-events/light' for c in self.http.calls), 1)
+        self.assertEqual(sum(c[1] == 'historic/flight-events/light' for c in self.http.calls), 3)
         self.assertEqual(sum(c[1] == 'live/flight-positions/full' for c in first_minute), 2)
         self.assertEqual(sum(c[1] == 'flight-summary/full' for c in first_minute), 2)
         self.assertFalse(any(f.get('aibt') for f in self.watched('reno')))
@@ -260,17 +260,33 @@ class FastAlertPollingTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([c[3] for c in self.http.calls], ['Bearer one', 'Bearer two'])
         self.assertEqual([c[2]['flight_ids'] for c in self.http.calls], [f['fr24ID'] for f in tracked])
 
+    async def test_empty_touchdown_then_fr24_details_only_notifies_once(self):
+        flight = self.taxi_flights(1)[0]
+        self.configure([flight])
+        await self.own(flights=[flight], stand_positions=self.positions())
+        await self.tick(0)
+        self.http.events[flight['fr24ID']] = [dict(type='gate_arrival', timestamp=self.now+42,
+            details=dict(gate_lat=52.36507, gate_lon=13.5053))]
+        for offset in (15, 30, 45, 60, 75, 120):
+            await self.tick(offset)
+        saved = self.watched('reno')[0]
+        self.assertEqual(saved['aibt_source'], 'FR24')
+        self.assertEqual(saved['aibt_position']['source'], 'fr24_gate_reference')
+        self.assertEqual(saved['stand'], 'B06')
+        self.assertEqual(self.comat.sender.await_count, 1)
+        self.assertEqual([x[1] for x in self.http.calls], ['historic/flight-events/light']*2)
+
     async def test_successful_empty_event_reply_is_visible_without_error_or_log_spam(self):
         f = self.taxi_flights(1)[0]
         self.configure([f])
         await self.own(flights=[f], stand_positions=self.positions())
         await self.tick(0)
         saved = self.watched('reno')[0]
-        self.assertEqual(saved['_arrival_event_status'], 'no_match')
+        self.assertEqual(saved['_arrival_event_status'], 'pending')
         self.assertEqual(saved['_arrival_event_received_at'], self.now)
         records = self.comat.db.execute("SELECT message FROM comat_monitor_events WHERE kind='arrival'").fetchall()
         self.assertEqual(len(records), 1)
-        self.assertIn('kein weiterer FR24-Ankunftsabruf', records[0]['message'])
+        self.assertIn('erneute Ereignisabfrage', records[0]['message'])
         self.assertIn(f['fr24ID'], records[0]['message'])
         self.assertNotIn('private-api-token', records[0]['message'])
         await self.tick(15)
@@ -282,7 +298,7 @@ class FastAlertPollingTests(unittest.IsolatedAsyncioTestCase):
                                timestamp=self.now+20, source='adsb_lol'))
         await self.tick(30)
         saved = self.watched('reno')[0]
-        self.assertEqual(saved['_arrival_event_status'], 'no_match')
+        self.assertEqual(saved['_arrival_event_status'], 'pending')
         self.assertEqual(saved['aibt_source'], 'FlightStats')
         self.assertEqual(saved['aibt'], self.now+20)
         self.assertEqual(self.comat.db.execute("SELECT count(*) FROM comat_monitor_events WHERE kind='arrival'").fetchone()[0], 1)

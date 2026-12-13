@@ -101,15 +101,15 @@ class ArrivalProviderContracts(unittest.IsolatedAsyncioTestCase):
         return provider
 
     async def test_gate_event_appears_after_touchdown(self):
-        from push_relay.aibt_recovery import fast_due
+        from push_relay.aibt_recovery import fast_due, gate_due
         flight = occurrence(ata=NOW-90, _arrival_fast=True, _schedule={'eibt': NOW+240})
         first = await self.provider.lookup(flight, 'test-token', NOW)
         self.assertNotIn('fr24_arrival_exhausted', first)
         flight.update(first)
-        self.assertFalse(fast_due(flight, NOW+15))
-        self.assertTrue(fast_due(flight, NOW+60))
+        self.assertFalse(gate_due(flight, NOW+15))
+        self.assertTrue(gate_due(flight, NOW+60))
         flight['_schedule']['eibt'] = NOW+40
-        self.assertTrue(fast_due(flight, NOW+15))
+        self.assertTrue(gate_due(flight, NOW+15))
         self.http.events = [dict(type='gate_arrival', timestamp=NOW+12,
             details={'gate_lat':52.3607,'gate_lon':13.51047})]
         self.http.now = NOW+15

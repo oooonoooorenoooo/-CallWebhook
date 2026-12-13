@@ -14,9 +14,9 @@ from zoneinfo import ZoneInfo
 def planned_queries(flight, now):
     """Mirror central poll eligibility before offering summary/live requests."""
     from .comatalarm import arrival_tracking_expired, departure_from_ber, stamp, utc_query_time, live_refresh_due
-    from .aibt_recovery import due, position, in_window, fast_candidate, fast_due, fr24_exhausted
+    from .aibt_recovery import due, position, in_window, fast_candidate, fast_due, fr24_exhausted, gate_due
     if flight.get('_arrival_fast'):
-        return [('historic/flight-events/light', {'flight_ids': flight['fr24ID'], 'event_types': 'gate_arrival'})] if fast_due(flight, now) and not fr24_exhausted(flight) else []
+        return [('historic/flight-events/light', {'flight_ids': flight['fr24ID'], 'event_types': 'gate_arrival'})] if fast_due(flight, now) and gate_due(flight, now) and not fr24_exhausted(flight) else []
     if flight.get('_live_only'):
         return [('live/flight-positions/full', {'flights': flight['number']})] if live_refresh_due(flight, now) else []
     departing = departure_from_ber(flight)

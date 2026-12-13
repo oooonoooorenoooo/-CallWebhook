@@ -497,7 +497,7 @@ class FlightProvider:
                       for p in (row.get("tracks") or []) if isinstance(p, dict)), 'fr24_track')
 
     async def lookup(self, flight, token, now, schedule_credentials=None):
-        from .aibt_recovery import (EVIDENCE_REVISION, gate_arrival, position, in_window, fast_candidate,
+        from .aibt_recovery import (EVIDENCE_REVISION, gate_arrival, position, in_window, fast_candidate, gate_due,
                                     fr24_exhausted, exhaustion_marker, valid_exhaustion)
         credentials = self.credentials if schedule_credentials is None else schedule_credentials
         self.arrival_exhaustions = {key: value for key, value in self.arrival_exhaustions.items()
@@ -542,7 +542,7 @@ class FlightProvider:
                 # recovery may persist a miss across devices and restarts.
                 if token and not valid_exhaustion(resolved) and fast_candidate(resolved, now):
                     result['_arrival_event_status'] = 'pending'
-                    result.setdefault('_arrival_event_checked_at', now)
+                    result.setdefault('_arrival_event_checked_at', now if gate_due(flight, now) else flight['_arrival_event_checked_at'])
                     return
                 marker = (resolved['fr24_arrival_exhausted'] if valid_exhaustion(resolved) else
                           exhaustion_marker(resolved, now, reason))
@@ -636,7 +636,7 @@ class FlightProvider:
                             actual, planned = row.get("dest_iata_actual"), row.get("dest_iata")
                             if actual and planned and actual != planned:
                                 result["diverted"] = True
-                    if (not arrival_stopped and not flight.get('_live_only') and not departure_from_ber(dict(flight, **result)) and identifier
+                    if (not arrival_stopped and gate_due(flight, now) and not flight.get('_live_only') and not departure_from_ber(dict(flight, **result)) and identifier
                             and (result.get("ata") or flight.get("ata") or flight.get("aibt"))
                             and (not position(flight) or flight.get('_refresh_aibt_coordinate')) and not flight.get("_skip_parking_recovery")):
                         result['_arrival_event_checked_at'] = now
@@ -719,7 +719,8 @@ class FlightProvider:
                 return result
             if self.background_schedules and not flight.get('_schedule_only'):
                 resolved = dict(flight, **{k: v for k, v in result.items() if v is not None})
-                self.schedules.request(resolved, token, now)
+                if result.get('_arrival_event_status') != 'pending':
+                    self.schedules.request(resolved, token, now)
                 supplemental = self.schedule_changes(resolved, token, now)
                 result = dict(supplemental, **result, _checked_at=now)
                 merge_directional_gates(result, supplemental)
@@ -1699,7 +1700,8 @@ class ComatAlarm:
             query = self.arrival_context(dict(flight, _central=True), token)
             gate_only = bool(arrival_position(flight) and not (flight.get('track_outbound')
                              and not (flight.get('_outbound') or {}).get('atd')))
-            if (not gate_only and not aibt_recovery.fr24_exhausted(flight)
+            if (not gate_only and flight.get('_arrival_event_status') != 'pending'
+                    and not aibt_recovery.fr24_exhausted(flight)
                     and (stamp(flight.get('_checked_at')) or self.provider.schedules.last_started(query, token))):
                 self.provider.schedules.request(query, token, now)
             changes = self.provider.schedule_changes(query, token, now)

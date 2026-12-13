@@ -71,11 +71,16 @@ def gate_poll_interval(flight, now):
     return 60
 
 
+def gate_due(flight, now):
+    from .comatalarm import stamp
+    if flight.get('_arrival_event_status') != 'pending':
+        return True
+    return now-(stamp(flight.get('_arrival_event_checked_at')) or 0) >= gate_poll_interval(flight, now)
+
+
 def fast_due(flight, now):
     from .comatalarm import stamp
     checked = max(stamp(flight.get('_arrival_event_checked_at')) or 0, stamp(flight.get('_arrival_sources_checked_at')) or 0)
-    if flight.get('_arrival_event_status') == 'pending' and not fr24_exhausted(flight):
-        return fast_candidate(flight, now) and now-checked >= gate_poll_interval(flight, now)
     return fast_candidate(flight, now) and now-checked >= FAST_INTERVAL
 
 

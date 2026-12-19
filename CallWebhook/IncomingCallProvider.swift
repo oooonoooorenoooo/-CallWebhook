@@ -10,6 +10,7 @@ final class IncomingCallProvider: NSObject, CXProviderDelegate {
     private let logger = Logger(subsystem: "de.reno.CallWebhook", category: "IncomingCall")
     private var callID: UUID?
     private var waitingForSIP = false
+    private var answerGate = IncomingAnswerGate()
     private var finished: [UUID: Date] = [:]
     var currentCallID: UUID? { callID }
     var hasCall: Bool { callID != nil }
@@ -38,7 +39,7 @@ final class IncomingCallProvider: NSObject, CXProviderDelegate {
         }
         let busy = callID != nil || finished[id] != nil
         LocalCallHistory.shared.begin(id: id, number: caller, incoming: true, line: line)
-        if !busy { callID = id; waitingForSIP = true }
+        if !busy { callID = id; waitingForSIP = true; answerGate.open(id) }
         let update = CXCallUpdate()
         update.remoteHandle = CXHandle(type: .generic, value: caller)
         update.hasVideo = false
@@ -53,12 +54,9 @@ final class IncomingCallProvider: NSObject, CXProviderDelegate {
                     LocalCallHistory.shared.end(id, reason: "declined")
                     if error == nil { self.provider.reportCall(with: id, endedAt: Date(), reason: .failed) }
                     VoIPPushService.shared.finish(id)
-                } else if let error, self.callID == id {
-                    LocalCallHistory.shared.end(id, reason: "failed")
-                    self.callID = nil
-                    self.waitingForSIP = false
-                    VoIPPushService.shared.finish(id)
-                    SIPService.shared.incomingPresentationFailed(error)
+                } else if error != nil, self.callID == id, !self.answerGate.accepted {
+                    self.logger.error("report_failed id=\(id.uuidString, privacy: .public)")
+                    self.abortIncoming(id)
                 }
             }
         }
@@ -82,7 +80,13 @@ final class IncomingCallProvider: NSObject, CXProviderDelegate {
     func answer() {
         guard let callID else { return }
         controller.request(CXTransaction(action: CXAnswerCallAction(call: callID))) { error in
-            if let error { Task { @MainActor in SIPService.shared.incomingPresentationFailed(error) } }
+            if error != nil {
+                Task { @MainActor in
+                    guard self.callID == callID, !self.answerGate.accepted else { return }
+                    // A rejected transaction must not terminate an otherwise ringing call.
+                    self.logger.error("answer_transaction_rejected id=\(callID.uuidString, privacy: .public)")
+                }
+            }
         }
     }
 
@@ -97,6 +101,7 @@ final class IncomingCallProvider: NSObject, CXProviderDelegate {
             LocalCallHistory.shared.end(id, reason: answeredElsewhere ? "answered_elsewhere" : (failed ? "failed" : nil))
         }
         finished[id] = Date()
+        answerGate.close(id)
         callID = nil
         waitingForSIP = false
         VoIPPushService.shared.finish(id)
@@ -105,48 +110,106 @@ final class IncomingCallProvider: NSObject, CXProviderDelegate {
         logger.notice("callkit_ended id=\(id.uuidString, privacy: .public) elsewhere=\(answeredElsewhere, privacy: .public)")
     }
 
-    nonisolated func providerDidReset(_ provider: CXProvider) {
-        Task { @MainActor in self.ended(failed: true); SIPService.shared.hangup() }
+    private func abortIncoming(_ id: UUID) {
+        guard callID == id else { return }
+        ended(failed: true)
+        SIPService.shared.hangupIncoming(id: id)
     }
+
+    private func failAnswerIfCurrent(_ action: CXAnswerCallAction) {
+        guard answerGate.waiting(call: action.callUUID, action: action.uuid) else { return }
+        if !action.isComplete && Date() < action.timeoutDate { action.fail() }
+        logger.notice("answer_aborted id=\(action.callUUID.uuidString, privacy: .public)")
+        abortIncoming(action.callUUID)
+    }
+
+    nonisolated func providerDidReset(_ provider: CXProvider) {
+        Task { @MainActor in
+            guard let id = self.callID else { return }
+            self.logger.notice("provider_reset id=\(id.uuidString, privacy: .public)")
+            self.abortIncoming(id)
+        }
+    }
+
     nonisolated func provider(_ provider: CXProvider, perform action: CXAnswerCallAction) {
         Task { @MainActor in
+            guard !action.isComplete, Date() < action.timeoutDate,
+                  self.answerGate.begin(call: action.callUUID, action: action.uuid) else {
+                if !action.isComplete && Date() < action.timeoutDate { action.fail() }
+                return
+            }
+            self.logger.notice("answer_requested id=\(action.callUUID.uuidString, privacy: .public)")
             do {
-                // The user may answer while the awakened app is still registering.
-                let deadline = Date().addingTimeInterval(12)
-                while self.isWaiting(for: action.callUUID) && Date() < deadline {
-                    try await Task.sleep(for: .milliseconds(100))
+                // Never accept after CallKit's actual deadline. Leave a small
+                // margin for the synchronous SIP accept/CallKit fulfill pair.
+                let deadline = min(Date().addingTimeInterval(12), action.timeoutDate.addingTimeInterval(-0.25))
+                while self.isWaiting(for: action.callUUID),
+                      self.answerGate.waiting(call: action.callUUID, action: action.uuid),
+                      Date() < deadline {
+                    try await Task.sleep(for: .milliseconds(50))
                 }
-                guard self.callID == action.callUUID, !self.waitingForSIP else {
-                    action.fail(); self.end(id: action.callUUID, failed: true); return
+                guard !self.waitingForSIP,
+                      self.answerGate.canAccept(call: action.callUUID, action: action.uuid,
+                          now: Date(), deadline: deadline, completed: action.isComplete) else {
+                    self.failAnswerIfCurrent(action); return
                 }
                 let allowed = await withCheckedContinuation { continuation in
                     AVAudioApplication.requestRecordPermission { continuation.resume(returning: $0) }
                 }
-                guard allowed, self.callID == action.callUUID else {
-                    action.fail(); SIPService.shared.hangup(); return
+                // A permission sheet/late callback may outlive this call.
+                guard allowed, self.answerGate.canAccept(call: action.callUUID, action: action.uuid,
+                        now: Date(), deadline: deadline, completed: action.isComplete) else {
+                    self.failAnswerIfCurrent(action); return
                 }
-                try SIPService.shared.answerIncoming()
-                action.fulfill()
+                try SIPService.shared.answerIncoming(id: action.callUUID)
+                self.answerGate.markAccepted(call: action.callUUID, action: action.uuid)
+                if self.callID == action.callUUID, !action.isComplete && Date() < action.timeoutDate {
+                    action.fulfill()
+                    self.logger.notice("answer_fulfilled id=\(action.callUUID.uuidString, privacy: .public)")
+                }
             } catch {
-                action.fail()
-                SIPService.shared.incomingPresentationFailed(error)
+                self.failAnswerIfCurrent(action)
             }
         }
     }
+
     nonisolated func provider(_ provider: CXProvider, perform action: CXEndCallAction) {
         Task { @MainActor in
-            guard self.callID == action.callUUID else { action.fail(); return }
-            LocalCallHistory.shared.end(action.callUUID, reason: "declined")
-            self.finished[action.callUUID] = Date()
+            guard self.callID == action.callUUID, !action.isComplete, Date() < action.timeoutDate else {
+                if !action.isComplete && Date() < action.timeoutDate { action.fail() }
+                return
+            }
+            let id = action.callUUID
+            self.logger.notice("end_requested id=\(id.uuidString, privacy: .public)")
+            LocalCallHistory.shared.end(id, reason: self.answerGate.accepted ? nil : "declined")
+            self.finished[id] = Date()
+            self.answerGate.close(id)
             self.callID = nil
             self.waitingForSIP = false
-            VoIPPushService.shared.finish(action.callUUID)
-            SIPService.shared.hangup()
-            action.fulfill()
+            VoIPPushService.shared.finish(id)
+            // Never terminate an unrelated/new SIP call.
+            SIPService.shared.hangupIncoming(id: id)
+            if !action.isComplete && Date() < action.timeoutDate { action.fulfill() }
         }
     }
+
     nonisolated func provider(_ provider: CXProvider, timedOutPerforming action: CXAction) {
-        Task { @MainActor in self.ended(failed: true); SIPService.shared.hangup() }
+        Task { @MainActor in
+            // Apple specifies that timed-out actions must not be fulfilled/failed.
+            // Ignore timeouts for completed actions, previous calls and already
+            // accepted calls. A real, pending answer timeout ends only its own call.
+            if let answer = action as? CXAnswerCallAction {
+                let abort = self.answerGate.shouldAbortAnswer(call: answer.callUUID,
+                    action: answer.uuid, completed: answer.isComplete)
+                self.logger.notice("answer_timeout id=\(answer.callUUID.uuidString, privacy: .public) abort=\(abort, privacy: .public)")
+                if abort { self.abortIncoming(answer.callUUID) }
+            } else if let end = action as? CXEndCallAction, !end.isComplete, self.callID == end.callUUID {
+                self.logger.notice("end_timeout id=\(end.callUUID.uuidString, privacy: .public)")
+                // This was an explicit end request for this exact call.
+                self.ended()
+                SIPService.shared.hangupIncoming(id: end.callUUID)
+            }
+        }
     }
     nonisolated func provider(_ provider: CXProvider, didActivate audioSession: AVAudioSession) {
         Task { @MainActor in SIPService.shared.activateCallAudio(true) }

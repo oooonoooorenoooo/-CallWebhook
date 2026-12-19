@@ -15,7 +15,10 @@ concurrency:
   group: callwebhook-testflight-main
   cancel-in-progress: false
 jobs:
+  validate:
+    uses: ./.github/workflows/check-mailbox.yml
   release:
+    needs: validate
     if: github.repository == 'oooonoooorenoooo/-CallWebhook' && github.ref == 'refs/heads/codex/video-autoconnect'
     runs-on: xcode-27
     timeout-minutes: 35
@@ -33,12 +36,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          TESTED_SHA=2c74537bc6f7ea332b759ac731b0b23bc153b896
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/codex/video-autoconnect" --jq '.object.sha')" = "$GITHUB_SHA"
-          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/47501769455" --jq '.head_sha')" = "$TESTED_SHA"
-          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/47501769455" --jq '.conclusion')" = success
-          git diff --exit-code "$TESTED_SHA" HEAD -- CallWebhook/ project.yml scripts/ tests/ .github/workflows/check-mailbox.yml
       - name: Check release selection, mailbox and video behavior
         run: |
           python3 -m unittest discover -s tests -p test_mailbox_testflight.py -v

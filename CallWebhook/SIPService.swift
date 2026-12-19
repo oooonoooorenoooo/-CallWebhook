@@ -3,6 +3,12 @@ import Combine
 import OSLog
 import linphonesw
 
+enum SIPHACallPhase: Equatable {
+    case idle
+    case dialingOrRinging
+    case connected
+}
+
 @MainActor
 final class SIPService: ObservableObject {
     static let shared = SIPService()
@@ -13,6 +19,7 @@ final class SIPService: ObservableObject {
 
     @Published private(set) var callStatus = ""
     @Published private(set) var incoming = false
+    @Published private(set) var haCallPhase: SIPHACallPhase = .idle
     private var historyID: UUID?
     private var trackedCall: Call?
     private var core: Core?
@@ -60,6 +67,7 @@ final class SIPService: ObservableObject {
 
         iterateTimer?.invalidate()
         core?.stop()
+        haCallPhase = .idle
         delegate = nil
         CallProximityController.shared.setCallInProgress(false)
         CallAudioRouteController.shared.setCallInProgress(false)
@@ -132,6 +140,7 @@ final class SIPService: ObservableObject {
             historyID = IncomingCallProvider.shared.currentCallID
             active = true
             incoming = true
+            haCallPhase = .dialingOrRinging
             logger.notice("incoming_attached id=\(self.historyID?.uuidString ?? "-", privacy: .public)")
             callStatus = "Eingehender Anruf: \(caller)"
         }
@@ -139,6 +148,7 @@ final class SIPService: ObservableObject {
         switch state {
         case .Connected, .StreamsRunning:
             termination.connected = true
+            haCallPhase = .connected
             if let historyID { LocalCallHistory.shared.connected(historyID) }
             incoming = false
             callStatus = "Gespräch verbunden"
@@ -154,6 +164,7 @@ final class SIPService: ObservableObject {
             termination.observe(acceptedElsewhere: call.callLog?.status == .AcceptedElsewhere)
             active = false
             incoming = false
+            haCallPhase = .idle
             // End CallKit immediately on End/Error, even though the SDK's final
             // history classification can arrive at Released. Only this UUID ends.
             if let historyID {
@@ -226,6 +237,8 @@ final class SIPService: ObservableObject {
         historyID = callID
         callStatus = "Leitung \(line): \(number) – Verbindung wird aufgebaut …"
         active = true
+        // The SDK may signal progress synchronously during invite.
+        haCallPhase = .dialingOrRinging
         status = "SIP Leitung \(line): \(number)"
         updateProximityMonitoring()
     }
@@ -240,8 +253,8 @@ final class SIPService: ObservableObject {
         try call.sendDtmf(dtmf: CChar(bitPattern: byte))
     }
 
-    func answerIncoming() throws {
-        guard incoming, let call = trackedCall else { throw SIPError.notConfigured }
+    func answerIncoming(id: UUID) throws {
+        guard incoming, historyID == id, let call = trackedCall else { throw SIPError.notConfigured }
         core?.callkitEnabled = true
         core?.configureAudioSession()
         try call.accept()
@@ -259,6 +272,13 @@ final class SIPService: ObservableObject {
         callStatus = "Anruf konnte nicht angezeigt/angenommen werden: \(error.localizedDescription)"
     }
 
+    // Only the SIP call corresponding to the CallKit UUID may be ended by
+    // a timeout, reset or delayed callback. Never hang up an outgoing/new call.
+    func hangupIncoming(id: UUID) {
+        guard historyID == id, trackedCall != nil else { return }
+        hangup()
+    }
+
     private func finishHistory(reason: String? = nil) {
         if let historyID { LocalCallHistory.shared.end(historyID, reason: reason) }
         historyID = nil
@@ -271,11 +291,13 @@ final class SIPService: ObservableObject {
 
     func hangup() {
         defer { updateProximityMonitoring() }
-        guard let core else { IncomingCallProvider.shared.ended(); return }
+        guard let core else { haCallPhase = .idle; IncomingCallProvider.shared.ended(); return }
+        let endingID = historyID
         let localReason = incoming ? "declined" : "cancelled"
         termination.localReason = localReason
         do {
-            try core.terminateAllCalls()
+            if let trackedCall { try trackedCall.terminate() }
+            else if endingID != nil { try core.terminateAllCalls() }
         } catch {
             termination.localReason = nil
             status = "SIP-Auflegen fehlgeschlagen: \(error.localizedDescription)"
@@ -284,9 +306,11 @@ final class SIPService: ObservableObject {
         finishHistory(reason: localReason)
         active = false
         incoming = false
+        haCallPhase = .idle
         callStatus = "Anruf beendet"
         trackedCall = nil
-        IncomingCallProvider.shared.ended()
+        if let endingID { IncomingCallProvider.shared.end(id: endingID) }
+        else if let pendingID = IncomingCallProvider.shared.currentCallID { IncomingCallProvider.shared.end(id: pendingID) }
         status = "SIP-Anruf beendet"
     }
 

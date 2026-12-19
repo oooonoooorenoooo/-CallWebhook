@@ -32,6 +32,7 @@ final class CallMonitor: NSObject, ObservableObject, CXCallObserverDelegate {
     }
 
     private let observer = CXCallObserver()
+    private var sipObservation: AnyCancellable?
     private var stateTask: Task<Void, Never>?
     private var baseURL: URL? { HomeAssistantConnection.configuredBase }
     private var entityID: String { UserDefaults.standard.string(forKey: "haCallEntityID") ?? "input_boolean.iphone_call_active" }
@@ -42,6 +43,9 @@ final class CallMonitor: NSObject, ObservableObject, CXCallObserverDelegate {
         haToken = SetupKeychain.get(account: "home-assistant-token") ?? UserDefaults.standard.string(forKey: "haToken") ?? ""
         observer.setDelegate(self, queue: .main)
         append("CXCallObserver aktiv")
+        sipObservation = SIPService.shared.$haCallPhase.removeDuplicates().dropFirst().sink { [weak self] _ in
+            Task { @MainActor in self?.evaluateAndSend() }
+        }
         evaluateAndSend(force: true)
         if !haToken.isEmpty { refreshHAState() }
     }
@@ -84,8 +88,11 @@ final class CallMonitor: NSObject, ObservableObject, CXCallObserverDelegate {
     }
 
     private func evaluateAndSend(force: Bool = false, call: CXCall? = nil) {
-        callInProgress = observer.calls.contains { !$0.hasEnded }
-        let nowActive = haTriggerMode == "ringing" ? observer.calls.contains { !$0.hasEnded } : observer.calls.contains { !$0.hasEnded && $0.hasConnected }
+        let ringing = haTriggerMode == "ringing"
+        let phase = SIPService.shared.haCallPhase
+        callInProgress = observer.calls.contains { !$0.hasEnded } || phase != .idle
+        let nowActive = observer.calls.contains { !$0.hasEnded && (ringing || $0.hasConnected) }
+            || (ringing ? phase != .idle : phase == .connected)
         guard force || nowActive != active else { return }
         active = nowActive
         lastEvent = nowActive ? (haTriggerMode == "ringing" ? "Telefon aktiv" : "Gespräch verbunden") : "Kein Telefonat"

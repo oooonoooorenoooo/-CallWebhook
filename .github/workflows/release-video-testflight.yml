@@ -1,4 +1,5 @@
 name: Release approved CallWebhook video update to TestFlight
+# Release: report accepted incoming CallKit calls independently of observer snapshots.
 run-name: CallWebhook video TestFlight release · ${{ github.sha }}
 on:
   workflow_dispatch:

@@ -12,6 +12,7 @@ final class MacSIPClient: ObservableObject {
     @Published private(set) var registered = false
     @Published private(set) var incoming = false
     @Published private(set) var active = false
+    @Published private(set) var callConnected = false
     @Published private(set) var caller = ""
     @Published var error: String?
     private let logger = Logger(subsystem: "de.reno.CallWebhookMac", category: "CallTiming")
@@ -88,7 +89,7 @@ final class MacSIPClient: ObservableObject {
         core?.stop(); core = nil; delegate = nil
         if let activity { ProcessInfo.processInfo.endActivity(activity) }
         activity = nil
-        registered = false; active = false; incoming = false
+        registered = false; active = false; incoming = false; callConnected = false
         status = "Nicht verbunden"
     }
 
@@ -130,6 +131,7 @@ final class MacSIPClient: ObservableObject {
         switch state {
         case .Connected, .StreamsRunning:
             if let historyID { LocalCallHistory.shared.connected(historyID) }
+            callConnected = true
             incoming = false; stopRinging(); status = "Gespräch verbunden"
         case .End, .Released, .Error:
             // End can precede final CallLog classification. Stop ringing immediately,
@@ -144,7 +146,7 @@ final class MacSIPClient: ObservableObject {
                 info = current.subErrorInfo
             }
             acceptedElsewhere = acceptedElsewhere || call.callLog?.status == .AcceptedElsewhere
-            stopRinging(); active = false; incoming = false
+            stopRinging(); active = false; incoming = false; callConnected = false
             logger.notice("ring_stopped id=\(self.historyID?.uuidString ?? "-", privacy: .public) wall=\(Date().timeIntervalSince1970, privacy: .public)")
             status = callFailed ? "Anruf fehlgeschlagen" : "Anruf beendet"
             if state == .Released {
@@ -210,7 +212,7 @@ final class MacSIPClient: ObservableObject {
             if incoming { try call?.decline(reason: .Busy) }
             else { try call?.terminate() }
             if let historyID { LocalCallHistory.shared.end(historyID, reason: localEndReason) }
-            stopRinging(); historyID = nil; call = nil; active = false; incoming = false
+            stopRinging(); historyID = nil; call = nil; active = false; incoming = false; callConnected = false
         } catch { self.error = error.localizedDescription }
     }
 

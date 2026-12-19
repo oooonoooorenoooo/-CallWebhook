@@ -15,6 +15,8 @@ final class MenuBarWindow: NSWindow {
 final class MacAppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate, NSMenuDelegate, NSWindowDelegate {
     private let sip = MacSIPClient()
     private let login = MacLoginService()
+    private let presence = MacCallPresence()
+    private var presenceStarted = false
     private var mainWindow: NSWindow?
     private var statusItem: NSStatusItem?
     private var observations = Set<AnyCancellable>()
@@ -45,6 +47,11 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationC
         // Foreground setup requests permission; login launches remain unobtrusive.
         if !background { center.requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in } }
         configureMenuBar()
+        presenceStarted = true
+        presence.start()
+        sip.$callConnected.removeDuplicates().sink { [weak self] connected in
+            self?.presence.setConnected(connected)
+        }.store(in: &observations)
         let configuration = MacConfiguration.load()
         if !configuration.host.isEmpty {
             do { try sip.start(configuration) } catch { sip.error = error.localizedDescription }
@@ -92,7 +99,7 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationC
 
     private func showWindow() {
         if mainWindow == nil {
-            let controller = NSHostingController(rootView: MacMainView(sip: sip, login: login))
+            let controller = NSHostingController(rootView: MacMainView(sip: sip, login: login, presence: presence))
             let window = MenuBarWindow(contentViewController: controller)
             window.title = "CallWebhook · Festnetz"
             window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
@@ -127,6 +134,16 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationC
         sender.orderOut(nil)
         return false
     }
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard presenceStarted else { return .terminateNow }
+        presenceStarted = false
+        sip.stop()
+        Task { @MainActor in
+            await presence.finish()
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
+    }
     func applicationWillTerminate(_ notification: Notification) { sip.stop() }
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
@@ -153,6 +170,7 @@ struct CallWebhookMacApp: App {
 struct MacMainView: View {
     @ObservedObject var sip: MacSIPClient
     @ObservedObject var login: MacLoginService
+    @ObservedObject var presence: MacCallPresence
     @ObservedObject private var history = LocalCallHistory.shared
     @StateObject private var contacts = MacContacts()
     @StateObject private var mailbox = MacMailbox()
@@ -169,6 +187,7 @@ struct MacMainView: View {
             HStack {
                 Image(systemName: "phone.fill").foregroundStyle(sip.registered ? .green : .secondary)
                 Text(sip.status)
+                Text(presence.status).font(.caption).foregroundStyle(.secondary)
                 Spacer()
                 Button("Einstellungen") { settings = true }
             }
@@ -276,6 +295,7 @@ struct MacMainView: View {
                         try MacSecrets.set(token, name: "ha")
                         try configuration.save()
                         try sip.start(configuration)
+                        presence.refresh()
                         sipPassword = ""; token = ""; settingsError = nil; settings = false
                     } catch { settingsError = error.localizedDescription }
                 }

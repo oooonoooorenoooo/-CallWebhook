@@ -10,7 +10,7 @@ permissions:
   contents: read
 jobs:
   macos:
-    runs-on: macos-15
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
       - name: Test separate line 3 routing
@@ -19,6 +19,10 @@ jobs:
         run: |
           swiftc macOS/CallWebhookMac/MacConfiguration.swift macOS/tests/ConfigurationTests.swift -o "$RUNNER_TEMP/mac-config-tests"
           "$RUNNER_TEMP/mac-config-tests"
+      - name: Test authenticated Mac call presence
+        run: |
+          swiftc macOS/CallWebhookMac/MacCallPresenceRequest.swift macOS/tests/CallPresenceTests.swift -o "$RUNNER_TEMP/mac-call-presence-tests"
+          "$RUNNER_TEMP/mac-call-presence-tests"
       - name: Fetch and verify pinned official SDK
         run: python3 macOS/bootstrap_sdk.py
       - name: Generate independent Mac project
@@ -27,3 +31,9 @@ jobs:
           xcodegen generate --spec macOS/project.yml
       - name: Build Mac client without signing or deployment
         run: xcodebuild -project macOS/CallWebhookMac.xcodeproj -scheme CallWebhookMac -configuration Debug -destination 'platform=macOS' -derivedDataPath macOS/.build CODE_SIGNING_ALLOWED=NO build
+      - name: Package native app
+        run: ditto -c -k --sequesterRsrc --keepParent macOS/.build/Build/Products/Debug/CallWebhookMac.app CallWebhookMac-1.1-unsigned.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CallWebhookMac-1.1-unsigned
+          path: CallWebhookMac-1.1-unsigned.zip

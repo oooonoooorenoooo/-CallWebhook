@@ -1,14 +1,16 @@
 import AVFoundation
 import CallKit
+import Combine
 import OSLog
 
 @MainActor
-final class IncomingCallProvider: NSObject, CXProviderDelegate {
+final class IncomingCallProvider: NSObject, CXProviderDelegate, ObservableObject {
     static let shared = IncomingCallProvider()
     private let provider: CXProvider
     private let controller = CXCallController()
     private let logger = Logger(subsystem: "de.reno.CallWebhook", category: "IncomingCall")
     private var callID: UUID?
+    @Published private(set) var haPresence = IncomingHAPresence()
     private var waitingForSIP = false
     private var answerGate = IncomingAnswerGate()
     private var finished: [UUID: Date] = [:]
@@ -39,7 +41,10 @@ final class IncomingCallProvider: NSObject, CXProviderDelegate {
         }
         let busy = callID != nil || finished[id] != nil
         LocalCallHistory.shared.begin(id: id, number: caller, incoming: true, line: line)
-        if !busy { callID = id; waitingForSIP = true; answerGate.open(id) }
+        if !busy {
+            callID = id; waitingForSIP = true; answerGate.open(id)
+            haPresence.begin(id)
+        }
         let update = CXCallUpdate()
         update.remoteHandle = CXHandle(type: .generic, value: caller)
         update.hasVideo = false
@@ -102,6 +107,7 @@ final class IncomingCallProvider: NSObject, CXProviderDelegate {
         }
         finished[id] = Date()
         answerGate.close(id)
+        haPresence.end(id)
         callID = nil
         waitingForSIP = false
         VoIPPushService.shared.finish(id)
@@ -165,6 +171,9 @@ final class IncomingCallProvider: NSObject, CXProviderDelegate {
                 self.answerGate.markAccepted(call: action.callUUID, action: action.uuid)
                 if self.callID == action.callUUID, !action.isComplete && Date() < action.timeoutDate {
                     action.fulfill()
+                    // SIP accept and CallKit fulfill succeeded for this exact UUID.
+                    // Report HA presence independently of the observer snapshot.
+                    self.haPresence.connected(action.callUUID)
                     self.logger.notice("answer_fulfilled id=\(action.callUUID.uuidString, privacy: .public)")
                 }
             } catch {
@@ -184,6 +193,7 @@ final class IncomingCallProvider: NSObject, CXProviderDelegate {
             LocalCallHistory.shared.end(id, reason: self.answerGate.accepted ? nil : "declined")
             self.finished[id] = Date()
             self.answerGate.close(id)
+            self.haPresence.end(id)
             self.callID = nil
             self.waitingForSIP = false
             VoIPPushService.shared.finish(id)

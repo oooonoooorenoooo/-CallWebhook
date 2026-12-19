@@ -3,12 +3,6 @@ import Combine
 import OSLog
 import linphonesw
 
-enum SIPHACallPhase: Equatable {
-    case idle
-    case dialingOrRinging
-    case connected
-}
-
 @MainActor
 final class SIPService: ObservableObject {
     static let shared = SIPService()

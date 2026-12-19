@@ -15,7 +15,10 @@ final class CallMonitor: NSObject, ObservableObject, CXCallObserverDelegate {
     @Published private(set) var backgroundRemaining = "—"
     @Published private(set) var backgroundLastEvent = "—"
     @Published var haTriggerMode = UserDefaults.standard.string(forKey: "haTriggerMode") ?? "connected" {
-        didSet { UserDefaults.standard.set(haTriggerMode, forKey: "haTriggerMode") }
+        didSet {
+            UserDefaults.standard.set(haTriggerMode, forKey: "haTriggerMode")
+            evaluateAndSend(force: true)
+        }
     }
     @Published var haToken = "" {
         didSet {
@@ -33,6 +36,8 @@ final class CallMonitor: NSObject, ObservableObject, CXCallObserverDelegate {
 
     private let observer = CXCallObserver()
     private var sipObservation: AnyCancellable?
+    private var incomingObservation: AnyCancellable?
+    private var sendGeneration = 0
     private var stateTask: Task<Void, Never>?
     private var baseURL: URL? { HomeAssistantConnection.configuredBase }
     private var entityID: String { UserDefaults.standard.string(forKey: "haCallEntityID") ?? "input_boolean.iphone_call_active" }
@@ -46,6 +51,10 @@ final class CallMonitor: NSObject, ObservableObject, CXCallObserverDelegate {
         sipObservation = SIPService.shared.$haCallPhase.removeDuplicates().dropFirst().sink { [weak self] _ in
             Task { @MainActor in self?.evaluateAndSend() }
         }
+        incomingObservation = IncomingCallProvider.shared.$haPresence
+            .map(\.phase).removeDuplicates().dropFirst().sink { [weak self] _ in
+                Task { @MainActor in self?.evaluateAndSend() }
+            }
         evaluateAndSend(force: true)
         if !haToken.isEmpty { refreshHAState() }
     }
@@ -88,11 +97,20 @@ final class CallMonitor: NSObject, ObservableObject, CXCallObserverDelegate {
     }
 
     private func evaluateAndSend(force: Bool = false, call: CXCall? = nil) {
-        let ringing = haTriggerMode == "ringing"
-        let phase = SIPService.shared.haCallPhase
-        callInProgress = observer.calls.contains { !$0.hasEnded } || phase != .idle
-        let nowActive = observer.calls.contains { !$0.hasEnded && (ringing || $0.hasConnected) }
-            || (ringing ? phase != .idle : phase == .connected)
+        // The delegate event is authoritative for its UUID even if the
+        // observer's list has not yet caught up with an incoming answer/end.
+        var calls = observer.calls
+        if let call {
+            calls.removeAll { $0.uuid == call.uuid }
+            calls.append(call)
+        }
+        let presence = HACallPresence(
+            nativeInProgress: calls.contains { !$0.hasEnded },
+            nativeConnected: calls.contains { !$0.hasEnded && $0.hasConnected },
+            sip: SIPService.shared.haCallPhase,
+            incoming: IncomingCallProvider.shared.haPresence.phase)
+        callInProgress = presence.inProgress
+        let nowActive = presence.active(includeRinging: haTriggerMode == "ringing")
         guard force || nowActive != active else { return }
         active = nowActive
         lastEvent = nowActive ? (haTriggerMode == "ringing" ? "Telefon aktiv" : "Gespräch verbunden") : "Kein Telefonat"
@@ -100,19 +118,30 @@ final class CallMonitor: NSObject, ObservableObject, CXCallObserverDelegate {
         // Serialize state changes so a slow ON cannot overwrite a later OFF.
         let previous = stateTask
         let entity = entityID
+        sendGeneration += 1
+        let generation = sendGeneration
+        append("HA-Status Soll: \(nowActive ? "ON" : "OFF"); SIP=\(presence.sip), CallKit-eingehend=\(presence.incoming)")
         stateTask = Task {
             await previous?.value
-            do {
-                let (_, code) = try await HomeAssistantConnection.request(base: base,
-                    path: "api/services/input_boolean/\(nowActive ? "turn_on" : "turn_off")",
-                    method: "POST", body: ["entity_id": entity])
-                guard (200..<300).contains(code) else { throw URLError(.badServerResponse) }
-                backgroundLastEvent = "Anrufstatus \(nowActive ? "ON" : "OFF") übertragen"
-                haState = nowActive ? "ON" : "OFF"
-                append(backgroundLastEvent)
-            } catch {
-                haState = "Anrufstatus nicht übertragen"
-                append("HA-Anrufstatus: \(error.localizedDescription)")
+            for attempt in 0..<3 {
+                // Superseded retries must not overwrite the latest call state.
+                guard generation == sendGeneration else { return }
+                do {
+                    let (_, code) = try await HomeAssistantConnection.request(base: base,
+                        path: "api/services/input_boolean/\(nowActive ? "turn_on" : "turn_off")",
+                        method: "POST", body: ["entity_id": entity])
+                    guard (200..<300).contains(code) else { throw URLError(.badServerResponse) }
+                    guard generation == sendGeneration else { return }
+                    backgroundLastEvent = "Anrufstatus \(nowActive ? "ON" : "OFF") übertragen"
+                    haState = nowActive ? "ON" : "OFF"
+                    append(backgroundLastEvent)
+                    return
+                } catch {
+                    guard generation == sendGeneration else { return }
+                    haState = "Anrufstatus nicht übertragen"
+                    append("HA-Anrufstatus (Versuch \(attempt + 1)): \(error.localizedDescription)")
+                    if attempt < 2 { try? await Task.sleep(for: .milliseconds(attempt == 0 ? 500 : 1500)) }
+                }
             }
         }
     }

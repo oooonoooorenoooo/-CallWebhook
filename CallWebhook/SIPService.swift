@@ -1,6 +1,13 @@
 import Foundation
 import linphonesw
 
+/// HA-only observation of the SIP call lifecycle, independent of CallKit.
+enum SIPHACallPhase: Equatable {
+    case idle
+    case dialingOrRinging
+    case connected
+}
+
 @MainActor
 final class SIPService: ObservableObject {
     static let shared = SIPService()
@@ -11,12 +18,18 @@ final class SIPService: ObservableObject {
 
     @Published private(set) var callStatus = ""
     @Published private(set) var incoming = false
+    @Published private(set) var haCallPhase: SIPHACallPhase = .idle
     private var historyID: UUID?
     private var trackedCall: Call?
     private var core: Core?
     private var iterateTimer: Timer?
 
     private init() {}
+
+    private func setHACallPhase(_ phase: SIPHACallPhase) {
+        guard haCallPhase != phase else { return }
+        haCallPhase = phase
+    }
 
     func wakeForIncomingCall() throws {
         guard UserDefaults.standard.bool(forKey: "sipEnabled") else { throw SIPError.notConfigured }
@@ -55,6 +68,7 @@ final class SIPService: ObservableObject {
 
         iterateTimer?.invalidate()
         core?.stop()
+        setHACallPhase(.idle)
         CallProximityController.shared.setCallInProgress(false)
         CallAudioRouteController.shared.setCallInProgress(false)
         core = nil
@@ -121,11 +135,16 @@ final class SIPService: ObservableObject {
             historyID = IncomingCallProvider.shared.currentCallID
             active = true
             incoming = true
+            setHACallPhase(.dialingOrRinging)
             callStatus = "Eingehender Anruf: \(caller)"
         }
-        guard let call = trackedCall else { return }
+        guard let call = trackedCall else {
+            setHACallPhase(.idle)
+            return
+        }
         let state = String(describing: call.state).lowercased()
         if state.contains("error") {
+            setHACallPhase(.idle)
             finishHistory(reason: "failed")
             callStatus = "Anruf fehlgeschlagen: \(call.errorInfo?.phrase ?? "SIP-Verbindung abgelehnt")"
             active = false
@@ -133,6 +152,7 @@ final class SIPService: ObservableObject {
             incoming = false
             IncomingCallProvider.shared.ended(failed: state.contains("error"))
         } else if state == "end" || state.contains("released") {
+            setHACallPhase(.idle)
             finishHistory()
             callStatus = "Anruf beendet"
             active = false
@@ -140,6 +160,7 @@ final class SIPService: ObservableObject {
             incoming = false
             IncomingCallProvider.shared.ended(failed: state.contains("error"))
         } else if state.contains("streamsrunning") || state == "connected" {
+            setHACallPhase(.connected)
             if let historyID { LocalCallHistory.shared.connected(historyID) }
             incoming = false
             callStatus = "Gespräch verbunden"
@@ -205,6 +226,7 @@ final class SIPService: ObservableObject {
         historyID = callID
         callStatus = "Leitung \(line): \(number) – Verbindung wird aufgebaut …"
         active = true
+        setHACallPhase(.dialingOrRinging)
         status = "SIP Leitung \(line): \(number)"
         updateProximityMonitoring()
     }
@@ -250,7 +272,7 @@ final class SIPService: ObservableObject {
 
     func hangup() {
         defer { updateProximityMonitoring() }
-        guard let core else { IncomingCallProvider.shared.ended(); return }
+        guard let core else { setHACallPhase(.idle); IncomingCallProvider.shared.ended(); return }
         do {
             try core.terminateAllCalls()
         } catch {
@@ -258,6 +280,7 @@ final class SIPService: ObservableObject {
             return
         }
         finishHistory(reason: incoming ? "declined" : "cancelled")
+        setHACallPhase(.idle)
         active = false
         incoming = false
         callStatus = "Anruf beendet"
